@@ -1,5 +1,5 @@
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM};
-use ring::digest::{digest, SHA256};
+use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::digest::{SHA256, digest};
 
 use crate::error::{Error, Result};
 use crate::packet::HEADER_LEN;
@@ -14,7 +14,8 @@ pub struct MediaKey {
 
 impl MediaKey {
     pub fn new(bytes: &[u8; 16]) -> Self {
-        let unbound = UnboundKey::new(&AES_128_GCM, bytes).expect("AES-128-GCM accepts a 16 byte key");
+        let unbound =
+            UnboundKey::new(&AES_128_GCM, bytes).expect("AES-128-GCM accepts a 16 byte key");
         Self {
             key: LessSafeKey::new(unbound),
         }
@@ -29,7 +30,11 @@ impl MediaKey {
     pub fn open(&self, header: &[u8; HEADER_LEN], payload: &mut Vec<u8>) -> Result<()> {
         let plain = self
             .key
-            .open_in_place(nonce(header), Aad::from(&header[..]), payload.as_mut_slice())
+            .open_in_place(
+                nonce(header),
+                Aad::from(&header[..]),
+                payload.as_mut_slice(),
+            )
             .map_err(|_| Error::Protocol("media packet failed authentication".into()))?;
         let len = plain.len();
         payload.truncate(len);
@@ -77,7 +82,7 @@ pub fn pairing_code(fingerprint: &[u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packet::{Header, Kind, FLAG_KEY};
+    use crate::packet::{FLAG_KEY, Header, Kind};
 
     fn header(seq: u32) -> [u8; HEADER_LEN] {
         Header {

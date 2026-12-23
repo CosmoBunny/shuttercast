@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codec", "crates/core", "crates/vcam"]
+members = ["crates/codec", "crates/core", "crates/desktop", "crates/vcam", "tools/synth"]
 
 [workspace.package]
 version = "0.1.0"
@@ -35,6 +35,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["loggin
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 opt-level = 3

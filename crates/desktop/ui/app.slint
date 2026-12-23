@@ -1,0 +1,415 @@
+import { Button, ComboBox, LineEdit, Palette, ScrollView, Switch } from "std-widgets.slint";
+
+export struct DeviceItem {
+    name: string,
+    address: string,
+    code: string,
+    kind: string,
+}
+
+component StatTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 64px;
+    border-radius: 10px;
+    background: #171b24;
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: #8b93a7;
+            font-size: 12px;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: #e6e9ef;
+            font-size: 16px;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: #8b93a7;
+    font-size: 13px;
+    vertical-alignment: center;
+}
+
+export component AppWindow inherits Window {
+    title: "Shuttercast";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 1000px;
+    min-height: 660px;
+    background: #0d0f14;
+
+    in-out property <[DeviceItem]> devices: [];
+    in-out property <image> frame;
+    in-out property <bool> streaming: false;
+    in-out property <bool> connecting: false;
+    in-out property <string> status: "Looking for phones on this network";
+    in-out property <string> device-name: "";
+    in-out property <string> transport-label: "";
+    in-out property <string> latency: "–";
+    in-out property <string> fps: "–";
+    in-out property <string> bitrate: "–";
+    in-out property <string> loss: "–";
+    in-out property <string> resolution: "–";
+    in-out property <string> vcam-name: "not found";
+    in-out property <string> address-input: "";
+    in-out property <string> hint: "";
+    in-out property <int> selected-resolution: 1;
+    in-out property <int> selected-fps: 1;
+    in-out property <int> selected-bitrate: 1;
+    in-out property <int> selected-camera: 0;
+    in-out property <[string]> camera-names: [];
+    in-out property <bool> mirror: false;
+    in-out property <bool> torch: false;
+    in-out property <bool> pairing-visible: false;
+    in-out property <string> pairing-device: "";
+    in-out property <string> pairing-code: "";
+
+    callback connect-requested(string);
+    callback disconnect-requested();
+    callback pairing-accepted();
+    callback pairing-rejected();
+    callback frame-tick();
+    callback stats-tick();
+    callback settings-changed();
+    callback refresh-requested();
+    callback camera-changed(int);
+    callback torch-changed(bool);
+
+    Timer {
+        interval: 33ms;
+        running: true;
+        triggered => {
+            root.frame-tick();
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: true;
+        triggered => {
+            root.stats-tick();
+        }
+    }
+
+    HorizontalLayout {
+        Rectangle {
+            width: 300px;
+            background: #12151c;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: "Shuttercast";
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: #f2f4f8;
+                }
+                Text {
+                    text: "Your phone is the webcam.";
+                    font-size: 13px;
+                    color: #8b93a7;
+                }
+                Text {
+                    text: "PHONES";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #5d6578;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 8px;
+                        for item in root.devices: Rectangle {
+                            height: 62px;
+                            border-radius: 10px;
+                            background: touch.has-hover ? #1d2230 : #171b24;
+                            touch := TouchArea {
+                                clicked => {
+                                    root.connect-requested(item.address);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: item.name;
+                                        color: #e6e9ef;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: (item.kind == "usb" ? "USB" : item.address) + " · code " + item.code;
+                                        color: #8b93a7;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                        if root.devices.length == 0: Text {
+                            text: "No phones yet. Open Shuttercast on your phone and keep it on the same Wi-Fi, or plug it in over USB.";
+                            color: #5d6578;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Text {
+                    text: "CONNECT BY ADDRESS";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #5d6578;
+                }
+                LineEdit {
+                    placeholder-text: "192.168.1.20:4747";
+                    text <=> root.address-input;
+                    accepted => {
+                        root.connect-requested(root.address-input);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "Connect";
+                        enabled: !root.connecting && !root.streaming;
+                        clicked => {
+                            root.connect-requested(root.address-input);
+                        }
+                    }
+                    Button {
+                        text: "Refresh";
+                        clicked => {
+                            root.refresh-requested();
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.streaming ? root.device-name : (root.connecting ? "Connecting…" : "Not connected");
+                        color: #f2f4f8;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.streaming ? root.transport-label + " · " + root.status : root.status;
+                        color: #8b93a7;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Stop";
+                    enabled: root.streaming;
+                    clicked => {
+                        root.disconnect-requested();
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 14px;
+                background: #000000;
+                clip: true;
+                Image {
+                    source: root.frame;
+                    image-fit: contain;
+                    width: parent.width;
+                    height: parent.height;
+                }
+                if !root.streaming: Text {
+                    text: "The camera preview appears here";
+                    color: #5d6578;
+                    font-size: 15px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                StatTile {
+                    label: "Latency";
+                    value: root.latency;
+                    horizontal-stretch: 1;
+                }
+                StatTile {
+                    label: "Frame rate";
+                    value: root.fps;
+                    horizontal-stretch: 1;
+                }
+                StatTile {
+                    label: "Bitrate";
+                    value: root.bitrate;
+                    horizontal-stretch: 1;
+                }
+                StatTile {
+                    label: "Packet loss";
+                    value: root.loss;
+                    horizontal-stretch: 1;
+                }
+                StatTile {
+                    label: "Resolution";
+                    value: root.resolution;
+                    horizontal-stretch: 1;
+                }
+
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                FieldLabel {
+                    text: "Resolution";
+                }
+                ComboBox {
+                    model: ["640×360", "1280×720", "1920×1080"];
+                    current-index <=> root.selected-resolution;
+                    selected => {
+                        root.settings-changed();
+                    }
+                }
+                FieldLabel {
+                    text: "Frame rate";
+                }
+                ComboBox {
+                    model: ["15 fps", "30 fps", "60 fps"];
+                    current-index <=> root.selected-fps;
+                    selected => {
+                        root.settings-changed();
+                    }
+                }
+                FieldLabel {
+                    text: "Bitrate";
+                }
+                ComboBox {
+                    model: ["1.5 Mbps", "4 Mbps", "8 Mbps", "12 Mbps"];
+                    current-index <=> root.selected-bitrate;
+                    selected => {
+                        root.settings-changed();
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                FieldLabel {
+                    text: "Camera";
+                }
+                ComboBox {
+                    model: root.camera-names;
+                    current-index <=> root.selected-camera;
+                    enabled: root.streaming;
+                    selected => {
+                        root.camera-changed(self.current-index);
+                    }
+                }
+                FieldLabel {
+                    text: "Mirror";
+                }
+                Switch {
+                    checked <=> root.mirror;
+                    toggled => {
+                        root.settings-changed();
+                    }
+                }
+                FieldLabel {
+                    text: "Torch";
+                }
+                Switch {
+                    checked <=> root.torch;
+                    enabled: root.streaming;
+                    toggled => {
+                        root.torch-changed(self.checked);
+                    }
+                }
+            }
+            Text {
+                text: "Virtual camera: " + root.vcam-name + (root.hint != "" ? " · " + root.hint : "");
+                color: root.hint != "" ? #ffb454 : #5d6578;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.pairing-visible: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000aa;
+        TouchArea { }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 380px;
+            height: 260px;
+            border-radius: 16px;
+            background: #171b24;
+            border-width: 1px;
+            border-color: #262c3a;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    text: "Confirm the code";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: #f2f4f8;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Check that " + root.pairing-device + " shows the same code.";
+                    color: #8b93a7;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.pairing-code;
+                    font-size: 40px;
+                    font-weight: 700;
+                    color: #4f8cff;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: center;
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.pairing-rejected();
+                        }
+                    }
+                    Button {
+                        text: "They match";
+                        primary: true;
+                        clicked => {
+                            root.pairing-accepted();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -2,9 +2,11 @@ use std::sync::{Arc, Mutex};
 
 use rcgen::{CertificateParams, KeyPair};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{ring as ring_provider, CryptoProvider};
+use rustls::crypto::{CryptoProvider, ring as ring_provider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, Error as TlsError, ServerConfig, SignatureScheme};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, Error as TlsError, ServerConfig, SignatureScheme,
+};
 
 use crate::crypto::fingerprint;
 use crate::error::{Error, Result};
@@ -21,7 +23,8 @@ pub struct Identity {
 
 impl Identity {
     pub fn generate(common_name: &str) -> Result<Self> {
-        let key = KeyPair::generate().map_err(|err| Error::Tls(format!("key generation: {err}")))?;
+        let key =
+            KeyPair::generate().map_err(|err| Error::Tls(format!("key generation: {err}")))?;
         let params = CertificateParams::new(vec![common_name.to_string()])
             .map_err(|err| Error::Tls(format!("certificate parameters: {err}")))?;
         let certificate = params
@@ -156,7 +159,10 @@ mod tests {
         let identity = Identity::generate("Shuttercast Pixel").unwrap();
         let reloaded = Identity::from_pem(&identity.certificate_pem, &identity.key_pem).unwrap();
         assert_eq!(reloaded, identity);
-        assert_eq!(reloaded.fingerprint().unwrap(), identity.fingerprint().unwrap());
+        assert_eq!(
+            reloaded.fingerprint().unwrap(),
+            identity.fingerprint().unwrap()
+        );
         assert!(server_config(&reloaded).is_ok());
     }
 

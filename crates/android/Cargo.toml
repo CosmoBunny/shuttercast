@@ -1,0 +1,24 @@
+[package]
+name = "shuttercast-android"
+description = "Shuttercast Android sender: Slint UI, JNI bridge and streaming core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "shuttercast_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+shuttercast-core.workspace = true
+slint.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg", "renderer-software"] }
+
+[build-dependencies]
+slint-build.workspace = true

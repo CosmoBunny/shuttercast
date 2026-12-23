@@ -67,13 +67,18 @@ impl Header {
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < HEADER_LEN {
-            return Err(Error::Protocol("media packet shorter than its header".into()));
+            return Err(Error::Protocol(
+                "media packet shorter than its header".into(),
+            ));
         }
         if u16::from_be_bytes([bytes[0], bytes[1]]) != MAGIC {
             return Err(Error::Protocol("bad media packet magic".into()));
         }
         if bytes[2] != VERSION {
-            return Err(Error::Protocol(format!("unsupported packet version {}", bytes[2])));
+            return Err(Error::Protocol(format!(
+                "unsupported packet version {}",
+                bytes[2]
+            )));
         }
         let frag_count = bytes[22];
         let frag_index = bytes[21];
@@ -317,7 +322,10 @@ impl Depacketizer {
         if let Some(newest) = self.newest_seen
             && is_older(header.frame_id, newest)
         {
-            if self.last_delivered.is_none_or(|d| is_older(d, header.frame_id)) {
+            if self
+                .last_delivered
+                .is_none_or(|d| is_older(d, header.frame_id))
+            {
                 self.waiting_for_key = true;
             }
             return None;
@@ -351,13 +359,16 @@ impl Depacketizer {
             return None;
         }
 
-        let entry = self.pending.entry(header.frame_id).or_insert_with(|| Pending {
-            fragments: vec![None; header.frag_count as usize],
-            received: 0,
-            flags: header.flags,
-            timestamp_us: header.timestamp_us,
-            first_seen: now,
-        });
+        let entry = self
+            .pending
+            .entry(header.frame_id)
+            .or_insert_with(|| Pending {
+                fragments: vec![None; header.frag_count as usize],
+                received: 0,
+                flags: header.flags,
+                timestamp_us: header.timestamp_us,
+                first_seen: now,
+            });
         let index = header.frag_index as usize;
         if index < entry.fragments.len() && entry.fragments[index].is_none() {
             entry.fragments[index] = Some(payload.to_vec());
@@ -514,8 +525,13 @@ mod tests {
         for size in [0, 1, 1199, 1200, 1201, 2400, 100_000] {
             let data: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
             let mut fragmenter = Fragmenter::new(42, MAX_UDP_PAYLOAD);
-            let packets = fragmenter.split(Kind::Video, 3, 99, FLAG_KEY, &data).unwrap();
-            assert_eq!(packets.last().unwrap().header.frag_count as usize, packets.len());
+            let packets = fragmenter
+                .split(Kind::Video, 3, 99, FLAG_KEY, &data)
+                .unwrap();
+            assert_eq!(
+                packets.last().unwrap().header.frag_count as usize,
+                packets.len()
+            );
             assert!(packets.last().unwrap().header.is_end());
             assert!(packets.iter().all(|p| p.payload.len() <= MAX_UDP_PAYLOAD));
 
@@ -550,18 +566,23 @@ mod tests {
         let mut fragmenter = Fragmenter::new(1, 100);
         let mut depacketizer = Depacketizer::new(Duration::from_millis(30));
         let now = Instant::now();
-        let push_all = |depacketizer: &mut Depacketizer, packets: &[Packet], skip: Option<usize>| {
-            let mut out = None;
-            for (index, packet) in packets.iter().enumerate() {
-                if Some(index) == skip {
-                    continue;
+        let push_all =
+            |depacketizer: &mut Depacketizer, packets: &[Packet], skip: Option<usize>| {
+                let mut out = None;
+                for (index, packet) in packets.iter().enumerate() {
+                    if Some(index) == skip {
+                        continue;
+                    }
+                    out = depacketizer
+                        .push(&packet.header, &packet.payload, now)
+                        .or(out);
                 }
-                out = depacketizer.push(&packet.header, &packet.payload, now).or(out);
-            }
-            out
-        };
+                out
+            };
 
-        let key = fragmenter.split(Kind::Video, 0, 0, FLAG_KEY, &[1; 250]).unwrap();
+        let key = fragmenter
+            .split(Kind::Video, 0, 0, FLAG_KEY, &[1; 250])
+            .unwrap();
         assert!(push_all(&mut depacketizer, &key, None).is_some());
 
         let broken = fragmenter.split(Kind::Video, 1, 1, 0, &[2; 250]).unwrap();
@@ -571,7 +592,9 @@ mod tests {
         assert!(push_all(&mut depacketizer, &dependent, None).is_none());
         assert!(depacketizer.waiting_for_key());
 
-        let recovery = fragmenter.split(Kind::Video, 3, 3, FLAG_KEY, &[4; 50]).unwrap();
+        let recovery = fragmenter
+            .split(Kind::Video, 3, 3, FLAG_KEY, &[4; 50])
+            .unwrap();
         let frame = push_all(&mut depacketizer, &recovery, None).expect("keyframe recovers");
         assert_eq!(frame.id, 3);
         assert!(!depacketizer.waiting_for_key());
@@ -585,7 +608,9 @@ mod tests {
     #[test]
     fn incomplete_frames_time_out() {
         let mut fragmenter = Fragmenter::new(1, 100);
-        let packets = fragmenter.split(Kind::Video, 0, 0, FLAG_KEY, &[7; 250]).unwrap();
+        let packets = fragmenter
+            .split(Kind::Video, 0, 0, FLAG_KEY, &[7; 250])
+            .unwrap();
         let mut depacketizer = Depacketizer::new(Duration::from_millis(30));
         let start = Instant::now();
         depacketizer.push(&packets[0].header, &packets[0].payload, start);
@@ -600,26 +625,57 @@ mod tests {
         let mut fragmenter = Fragmenter::new(1, 100);
         let mut depacketizer = Depacketizer::new(Duration::from_millis(30));
         let now = Instant::now();
-        let key = fragmenter.split(Kind::Video, 0, 0, FLAG_KEY, &[1; 10]).unwrap();
+        let key = fragmenter
+            .split(Kind::Video, 0, 0, FLAG_KEY, &[1; 10])
+            .unwrap();
         let second = fragmenter.split(Kind::Video, 1, 1, 0, &[2; 10]).unwrap();
         let third = fragmenter.split(Kind::Video, 2, 2, 0, &[3; 10]).unwrap();
         let fourth = fragmenter.split(Kind::Video, 3, 3, 0, &[4; 10]).unwrap();
         let fifth = fragmenter.split(Kind::Video, 4, 4, 0, &[5; 10]).unwrap();
-        let recovery = fragmenter.split(Kind::Video, 5, 5, FLAG_KEY, &[6; 10]).unwrap();
+        let recovery = fragmenter
+            .split(Kind::Video, 5, 5, FLAG_KEY, &[6; 10])
+            .unwrap();
 
         depacketizer.push(&key[0].header, &key[0].payload, now);
-        assert!(depacketizer.push(&second[0].header, &second[0].payload, now).is_some());
-        assert!(depacketizer.push(&third[0].header, &third[0].payload, now).is_some());
+        assert!(
+            depacketizer
+                .push(&second[0].header, &second[0].payload, now)
+                .is_some()
+        );
+        assert!(
+            depacketizer
+                .push(&third[0].header, &third[0].payload, now)
+                .is_some()
+        );
 
-        assert!(depacketizer.push(&key[0].header, &key[0].payload, now).is_none());
-        assert!(!depacketizer.waiting_for_key(), "a duplicate of a delivered frame is harmless");
+        assert!(
+            depacketizer
+                .push(&key[0].header, &key[0].payload, now)
+                .is_none()
+        );
+        assert!(
+            !depacketizer.waiting_for_key(),
+            "a duplicate of a delivered frame is harmless"
+        );
 
-        assert!(depacketizer.push(&fifth[0].header, &fifth[0].payload, now).is_none());
+        assert!(
+            depacketizer
+                .push(&fifth[0].header, &fifth[0].payload, now)
+                .is_none()
+        );
         assert!(depacketizer.waiting_for_key(), "frame 3 never arrived");
-        assert!(depacketizer.push(&fourth[0].header, &fourth[0].payload, now).is_none());
+        assert!(
+            depacketizer
+                .push(&fourth[0].header, &fourth[0].payload, now)
+                .is_none()
+        );
         assert!(depacketizer.waiting_for_key());
 
-        assert!(depacketizer.push(&recovery[0].header, &recovery[0].payload, now).is_some());
+        assert!(
+            depacketizer
+                .push(&recovery[0].header, &recovery[0].payload, now)
+                .is_some()
+        );
         assert!(!depacketizer.waiting_for_key());
         let stats = depacketizer.stats();
         assert_eq!(stats.packets_late, 2);

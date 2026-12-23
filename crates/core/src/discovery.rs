@@ -1,9 +1,9 @@
+use mdns_sd::{Receiver, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use mdns_sd::{Receiver, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 
-use crate::error::{Error, Result};
 use crate::MDNS_SERVICE_TYPE;
+use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredDevice {
@@ -37,8 +37,15 @@ impl Advertiser {
             ("code", code),
             ("caps", caps.as_str()),
         ];
-        let info = ServiceInfo::new(MDNS_SERVICE_TYPE, name, &host, address, port, &properties[..])
-            .map_err(|err| Error::Protocol(format!("cannot describe the mDNS service: {err}")))?;
+        let info = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            name,
+            &host,
+            address,
+            port,
+            &properties[..],
+        )
+        .map_err(|err| Error::Protocol(format!("cannot describe the mDNS service: {err}")))?;
         let fullname = info.get_fullname().to_string();
         let daemon = ServiceDaemon::new()
             .map_err(|err| Error::Io(std::io::Error::other(err.to_string())))?;
@@ -79,7 +86,8 @@ impl Browser {
             match event {
                 ServiceEvent::ServiceResolved(service) => {
                     let device = describe(&service);
-                    self.devices.insert(service.get_fullname().to_string(), device);
+                    self.devices
+                        .insert(service.get_fullname().to_string(), device);
                 }
                 ServiceEvent::ServiceRemoved(_, fullname) => {
                     self.devices.remove(&fullname);
@@ -106,12 +114,18 @@ fn describe(service: &ResolvedService) -> DiscoveredDevice {
         .collect();
     addresses.sort();
     DiscoveredDevice {
-        id: service.get_property_val_str("id").unwrap_or_default().to_string(),
+        id: service
+            .get_property_val_str("id")
+            .unwrap_or_default()
+            .to_string(),
         name: service
             .get_property_val_str("name")
             .unwrap_or_else(|| service.get_fullname())
             .to_string(),
-        code: service.get_property_val_str("code").unwrap_or_default().to_string(),
+        code: service
+            .get_property_val_str("code")
+            .unwrap_or_default()
+            .to_string(),
         codecs: service
             .get_property_val_str("caps")
             .unwrap_or_default()

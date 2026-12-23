@@ -13,8 +13,8 @@ pub mod tls;
 pub use error::{Error, Result};
 pub use packet::{Depacketizer, Fragmenter, Frame, Header, Kind, Packet, RxStats};
 pub use receiver::{
-    ConnectOptions, MemoryTrustStore, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent,
-    ReceiverStats, TrustStore,
+    Commands, ConnectOptions, DecodeTimeReporter, MemoryTrustStore, PairingDecision, Receiver,
+    ReceiverConfig, ReceiverEvent, ReceiverStats, TrustStore,
 };
 pub use sender::{
     ApprovalPolicy, ClientApproval, MemoryClientApproval, Sender, SenderConfig, SenderEvent,

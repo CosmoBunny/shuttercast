@@ -8,27 +8,29 @@ use ring::rand::{SecureRandom, SystemRandom};
 use rustls::ServerConfig;
 use tokio::io::WriteHalf;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify};
-use tokio_rustls::server::TlsStream;
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot};
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 
+use crate::PROTOCOL_VERSION;
 use crate::clock::monotonic_us;
 use crate::control::{
-    self, ErrorMessage, Feedback, Hello, Message, PairRequest, PairResult, Ping, Pong, RecordReader,
-    SenderStats, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom, StartStream, StreamReady,
-    StreamStopped, RECORD_MEDIA,
+    self, ErrorMessage, Feedback, Hello, Message, PairRequest, PairResult, Ping, Pong,
+    RECORD_MEDIA, RecordReader, SenderStats, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom,
+    StartStream, StreamReady, StreamStopped,
 };
 use crate::crypto::{self, MediaKey};
 use crate::discovery::Advertiser;
 use crate::error::{Error, Result};
 use crate::packet::{
-    Fragmenter, Header, Kind, FLAG_CONFIG, FLAG_ECHO, FLAG_KEY, FLAG_MIRROR, HEADER_LEN,
+    FLAG_CONFIG, FLAG_ECHO, FLAG_KEY, FLAG_MIRROR, Fragmenter, HEADER_LEN, Header, Kind,
     MAX_TCP_PAYLOAD, MAX_UDP_PAYLOAD,
 };
 use crate::rate::RateController;
-use crate::session::{AudioCapability, AudioConfig, CameraInfo, Transport, VideoCapability, VideoConfig};
+use crate::session::{
+    AudioCapability, AudioConfig, CameraInfo, Transport, VideoCapability, VideoConfig,
+};
 use crate::tls::{self, Identity};
-use crate::PROTOCOL_VERSION;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_QUEUED_FRAMES: usize = 8;
@@ -182,7 +184,10 @@ impl Shared {
 
     fn end_session_for(&self, session_id: u32) {
         let mut media = self.media.lock().unwrap();
-        if media.as_ref().is_some_and(|channel| channel.session_id == session_id) {
+        if media
+            .as_ref()
+            .is_some_and(|channel| channel.session_id == session_id)
+        {
             *media = None;
             drop(media);
             self.emit(SenderEvent::StreamStopped);
@@ -270,7 +275,12 @@ impl Sender {
             drop_counter: AtomicU64::new(0),
         });
         let (shutdown, shutdown_rx) = oneshot::channel();
-        tokio::spawn(accept_loop(shared.clone(), listener, advertiser, shutdown_rx));
+        tokio::spawn(accept_loop(
+            shared.clone(),
+            listener,
+            advertiser,
+            shutdown_rx,
+        ));
         Ok(Self {
             shared,
             events: Some(events_rx),
@@ -456,16 +466,16 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, peer: SocketAddr) -> Resu
     send(&writer, &Message::Hello(shared.hello())).await?;
 
     let outcome = loop {
-        let message = match tokio::time::timeout(IDLE_TIMEOUT, records.read_message(&mut reader)).await
-        {
-            Ok(Ok(message)) => message,
-            Ok(Err(Error::Closed)) => break Ok(()),
-            Ok(Err(err)) => break Err(err),
-            Err(_) => {
-                tracing::info!(%peer, "the receiver went idle, closing the session");
-                break Ok(());
-            }
-        };
+        let message =
+            match tokio::time::timeout(IDLE_TIMEOUT, records.read_message(&mut reader)).await {
+                Ok(Ok(message)) => message,
+                Ok(Err(Error::Closed)) => break Ok(()),
+                Ok(Err(err)) => break Err(err),
+                Err(_) => {
+                    tracing::info!(%peer, "the receiver went idle, closing the session");
+                    break Ok(());
+                }
+            };
         let flow = handle(
             &shared,
             &writer,
@@ -533,10 +543,7 @@ async fn handle(
             let reason = (!approved).then(|| "declined on the phone".to_string());
             send(
                 writer,
-                &Message::PairResult(PairResult {
-                    approved,
-                    reason,
-                }),
+                &Message::PairResult(PairResult { approved, reason }),
             )
             .await?;
             if !approved {
@@ -577,7 +584,9 @@ async fn handle(
             };
             send(writer, &Message::Pong(pong)).await?;
         }
-        Message::SetCamera(SetCamera { camera_id }) => shared.emit(SenderEvent::SetCamera(camera_id)),
+        Message::SetCamera(SetCamera { camera_id }) => {
+            shared.emit(SenderEvent::SetCamera(camera_id))
+        }
         Message::SetTorch(SetTorch { on }) => shared.emit(SenderEvent::SetTorch(on)),
         Message::SetZoom(SetZoom { factor }) => shared.emit(SenderEvent::SetZoom(factor)),
         Message::SetMirror(SetMirror { on }) => shared.emit(SenderEvent::SetMirror(on)),

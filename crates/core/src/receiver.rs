@@ -6,20 +6,21 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
-use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
+use crate::PROTOCOL_VERSION;
 use crate::clock::monotonic_us;
 use crate::control::{
-    self, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong, RecordReader, SenderStats,
-    SetCamera, SetMirror, SetRotation, SetTorch, SetZoom, StartStream, RECORD_CONTROL, RECORD_MEDIA,
+    self, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong, RECORD_CONTROL,
+    RECORD_MEDIA, RecordReader, SenderStats, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom,
+    StartStream,
 };
 use crate::crypto::{self, MediaKey};
 use crate::error::{Error, Result};
-use crate::packet::{Depacketizer, Frame, Header, Kind, Packet, HEADER_LEN};
+use crate::packet::{Depacketizer, Frame, HEADER_LEN, Header, Kind, Packet};
 use crate::session::Transport;
 use crate::tls;
-use crate::PROTOCOL_VERSION;
 
 const FRAME_QUEUE: usize = 4;
 const ASSEMBLE_TIMEOUT: Duration = Duration::from_millis(30);
@@ -95,6 +96,24 @@ pub struct ReceiverStats {
     pub fps: u32,
 }
 
+#[derive(Clone)]
+pub struct DecodeTimeReporter(Arc<Mutex<ReceiverStats>>);
+
+impl DecodeTimeReporter {
+    pub fn report(&self, decode_us: u32) {
+        self.0.lock().unwrap().decode_us = decode_us;
+    }
+}
+
+#[derive(Clone)]
+pub struct Commands(mpsc::UnboundedSender<Message>);
+
+impl Commands {
+    pub fn send(&self, message: Message) -> Result<()> {
+        self.0.send(message).map_err(|_| Error::Closed)
+    }
+}
+
 pub struct Receiver {
     commands: mpsc::UnboundedSender<Message>,
     frames: Option<mpsc::Receiver<Frame>>,
@@ -120,10 +139,11 @@ impl Receiver {
             .map_err(|_| Error::Timeout)??;
         tcp.set_nodelay(true)?;
         let connector = TlsConnector::from(client_config);
-        let tls = tokio::time::timeout(options.timeout, connector.connect(tls::server_name()?, tcp))
-            .await
-            .map_err(|_| Error::Timeout)?
-            .map_err(|err| Error::Tls(err.to_string()))?;
+        let tls =
+            tokio::time::timeout(options.timeout, connector.connect(tls::server_name()?, tcp))
+                .await
+                .map_err(|_| Error::Timeout)?
+                .map_err(|err| Error::Tls(err.to_string()))?;
         let secret = tls
             .get_ref()
             .1
@@ -138,7 +158,9 @@ impl Receiver {
 
         let hello = match read_message(&mut records, &mut reader, timeout).await? {
             Message::Hello(hello) => hello,
-            Message::Error(err) => return Err(Error::Protocol(format!("{}: {}", err.code, err.message))),
+            Message::Error(err) => {
+                return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
+            }
             other => return Err(Error::Protocol(format!("expected hello, got {other:?}"))),
         };
         if hello.protocol != PROTOCOL_VERSION {
@@ -177,16 +199,28 @@ impl Receiver {
             Message::PairResult(result) if result.approved => {}
             Message::PairResult(result) => {
                 return Err(Error::PairingRejected(
-                    result.reason.unwrap_or_else(|| "declined by the phone".into()),
+                    result
+                        .reason
+                        .unwrap_or_else(|| "declined by the phone".into()),
                 ));
             }
-            Message::Error(err) => return Err(Error::Protocol(format!("{}: {}", err.code, err.message))),
-            other => return Err(Error::Protocol(format!("expected pair_result, got {other:?}"))),
+            Message::Error(err) => {
+                return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
+            }
+            other => {
+                return Err(Error::Protocol(format!(
+                    "expected pair_result, got {other:?}"
+                )));
+            }
         }
 
         let udp = match options.transport {
             Transport::Udp => {
-                let bind = if options.addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+                let bind = if options.addr.is_ipv4() {
+                    "0.0.0.0:0"
+                } else {
+                    "[::]:0"
+                };
                 Some(Arc::new(UdpSocket::bind(bind).await?))
             }
             Transport::Tcp => None,
@@ -204,8 +238,14 @@ impl Receiver {
         control::write_message(&mut writer, &Message::StartStream(start)).await?;
         let ready = match read_message(&mut records, &mut reader, timeout).await? {
             Message::StreamReady(ready) => ready,
-            Message::Error(err) => return Err(Error::Protocol(format!("{}: {}", err.code, err.message))),
-            other => return Err(Error::Protocol(format!("expected stream_ready, got {other:?}"))),
+            Message::Error(err) => {
+                return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
+            }
+            other => {
+                return Err(Error::Protocol(format!(
+                    "expected stream_ready, got {other:?}"
+                )));
+            }
         };
 
         let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -220,12 +260,21 @@ impl Receiver {
             encrypted: ready.encrypted,
         });
 
-        tokio::spawn(run_writer(writer, commands_rx, closed.subscribe(), closed.clone()));
+        tokio::spawn(run_writer(
+            writer,
+            commands_rx,
+            closed.subscribe(),
+            closed.clone(),
+        ));
         tokio::spawn(run_feedback(
             commands.clone(),
             stats.clone(),
             udp.clone(),
-            if udp.is_some() { Some(destination) } else { None },
+            if udp.is_some() {
+                Some(destination)
+            } else {
+                None
+            },
             ready.session_id,
             closed.subscribe(),
         ));
@@ -328,6 +377,14 @@ impl Receiver {
         self.stats.lock().unwrap().decode_us = decode_us;
     }
 
+    pub fn decode_time_reporter(&self) -> DecodeTimeReporter {
+        DecodeTimeReporter(self.stats.clone())
+    }
+
+    pub fn commands(&self) -> Commands {
+        Commands(self.commands.clone())
+    }
+
     pub fn close(&mut self) {
         let _ = self.closed.send(true);
     }
@@ -339,7 +396,11 @@ impl Drop for Receiver {
     }
 }
 
-async fn read_message<R>(records: &mut RecordReader, reader: &mut R, timeout: Duration) -> Result<Message>
+async fn read_message<R>(
+    records: &mut RecordReader,
+    reader: &mut R,
+    timeout: Duration,
+) -> Result<Message>
 where
     R: AsyncRead + Unpin,
 {
@@ -359,6 +420,8 @@ struct Pipeline {
     last_arrival: Option<(u32, Instant)>,
     jitter_us: f64,
     clock_offset_us: Option<i64>,
+    best_rtt_us: Option<u64>,
+    clock_samples: u32,
     latency_us: u32,
     bytes_in_window: u64,
     frames_in_window: u64,
@@ -387,6 +450,8 @@ impl Pipeline {
             last_arrival: None,
             jitter_us: 0.0,
             clock_offset_us: None,
+            best_rtt_us: None,
+            clock_samples: 0,
             latency_us: 0,
             bytes_in_window: 0,
             frames_in_window: 0,
@@ -480,12 +545,15 @@ impl Pipeline {
 
     fn measure_clock(&mut self, sent: u64, server: u64, received: u64) {
         let rtt = received.saturating_sub(sent);
-        let offset = server as i64 - (sent as i64 + rtt as i64 / 2);
-        self.clock_offset_us = Some(match self.clock_offset_us {
-            None => offset,
-            Some(previous) => (previous * 3 + offset) / 4,
-        });
         self.stats.lock().unwrap().rtt_us = rtt as u32;
+        self.clock_samples = self.clock_samples.wrapping_add(1);
+        if self.clock_samples % 64 == 0 {
+            self.best_rtt_us = None;
+        }
+        if self.best_rtt_us.is_none_or(|best| rtt < best) {
+            self.best_rtt_us = Some(rtt);
+            self.clock_offset_us = Some(server as i64 - (sent as i64 + rtt as i64 / 2));
+        }
     }
 
     fn request_keyframe(&mut self) {
@@ -513,7 +581,10 @@ impl Pipeline {
             return;
         }
         self.last_publish = now;
-        let elapsed = now.duration_since(self.window_start).as_secs_f64().max(1e-3);
+        let elapsed = now
+            .duration_since(self.window_start)
+            .as_secs_f64()
+            .max(1e-3);
         let rx = self.depacketizer.lock().unwrap().stats();
         let mut stats = self.stats.lock().unwrap();
         stats.packets_received = rx.packets_received;

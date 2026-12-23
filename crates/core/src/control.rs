@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{Error, Result};
-use crate::session::{AudioCapability, AudioConfig, CameraInfo, Transport, VideoCapability, VideoConfig};
+use crate::session::{
+    AudioCapability, AudioConfig, CameraInfo, Transport, VideoCapability, VideoConfig,
+};
 
 pub const RECORD_CONTROL: u8 = 0x01;
 pub const RECORD_MEDIA: u8 = 0x02;
@@ -384,7 +386,9 @@ mod tests {
         let mut wire = Vec::new();
         let message = Message::KeyframeRequest;
         write_message(&mut wire, &message).await.unwrap();
-        write_record(&mut wire, RECORD_MEDIA, &[1, 2, 3]).await.unwrap();
+        write_record(&mut wire, RECORD_MEDIA, &[1, 2, 3])
+            .await
+            .unwrap();
 
         let mut reader = wire.as_slice();
         let mut records = RecordReader::new();
