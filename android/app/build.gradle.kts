@@ -59,10 +59,15 @@ val cargoBuild by tasks.registering {
         val ndk = ndkHome()
         val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
         rustTargets.forEach { (_, target) ->
-            val linker = "$ndk/toolchains/llvm/prebuilt/$host/bin/${target}26-clang"
+            val toolchain = "$ndk/toolchains/llvm/prebuilt/$host/bin"
+            val clang = "$toolchain/${target}26-clang"
+            val key = target.replace('-', '_')
             project.exec {
                 workingDir = rootProject.projectDir.resolve("..")
-                environment("CARGO_TARGET_" + target.uppercase().replace('-', '_') + "_LINKER", linker)
+                environment("CARGO_TARGET_" + target.uppercase().replace('-', '_') + "_LINKER", clang)
+                environment("CC_$key", clang)
+                environment("AR_$key", "$toolchain/llvm-ar")
+                environment("RANLIB_$key", "$toolchain/llvm-ranlib")
                 commandLine(
                     System.getenv("CARGO") ?: "cargo",
                     "build",
