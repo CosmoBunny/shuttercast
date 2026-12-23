@@ -23,9 +23,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: android-actions/setup-android@v3
       - name: Install the SDK and NDK
         run: |
+          yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install "platform-tools" "platforms;android-35" \
             "build-tools;35.0.0" "ndk;27.2.12479018"
       - uses: gradle/actions/setup-gradle@v4
