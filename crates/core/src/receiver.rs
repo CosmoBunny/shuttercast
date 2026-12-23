@@ -560,7 +560,7 @@ impl Pipeline {
         let rtt = received.saturating_sub(sent);
         self.stats.lock().unwrap().rtt_us = rtt as u32;
         self.clock_samples = self.clock_samples.wrapping_add(1);
-        if self.clock_samples % 64 == 0 {
+        if self.clock_samples.is_multiple_of(64) {
             self.best_rtt_us = None;
         }
         if self.best_rtt_us.is_none_or(|best| rtt < best) {
@@ -682,7 +682,7 @@ async fn run_feedback(
                 let lost = snapshot.packets_lost - baseline.1;
                 baseline = (snapshot.packets_received, snapshot.packets_lost);
                 let total = received + lost;
-                let loss_permille = if total == 0 { 0 } else { (lost * 1000 / total) as u32 };
+                let loss_permille = (lost * 1000).checked_div(total).unwrap_or(0) as u32;
                 let _ = commands.send(Message::Feedback(Feedback {
                     rtt_us: snapshot.rtt_us,
                     loss_permille,
@@ -690,7 +690,7 @@ async fn run_feedback(
                     decode_us: snapshot.decode_us,
                     received_kbps: snapshot.bitrate_kbps,
                 }));
-                if ticks % PROBE_EVERY_TICKS != 0 {
+                if !ticks.is_multiple_of(PROBE_EVERY_TICKS) {
                     continue;
                 }
                 match (&udp, destination) {

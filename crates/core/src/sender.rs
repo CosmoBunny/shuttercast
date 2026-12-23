@@ -749,6 +749,7 @@ fn supervise(shared: &Arc<Shared>, session_id: u32, task: tokio::task::JoinHandl
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_udp_media(
     shared: Arc<Shared>,
     socket: UdpSocket,

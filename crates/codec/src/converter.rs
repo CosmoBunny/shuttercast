@@ -256,6 +256,7 @@ fn transform(source: &frame::Video, target: &mut frame::Video, rotation: u16, mi
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn transform_plane(
     source: &[u8],
     source_stride: usize,

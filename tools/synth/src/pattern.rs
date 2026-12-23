@@ -45,6 +45,7 @@ pub fn fill(frame: &mut frame::Video, index: u64) {
     rectangle(frame, x & !1, y & !1, square, square, 235, 128, 128);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rectangle(
     frame: &mut frame::Video,
     x: usize,

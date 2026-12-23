@@ -188,7 +188,7 @@ fn small_picture() -> VideoFrame {
         let data = frame.data_mut(plane);
         for y in 0..size {
             for x in 0..size {
-                data[y * stride + x] = (plane as u8 * 100 + (y * size + x) as u8) as u8;
+                data[y * stride + x] = plane as u8 * 100 + (y * size + x) as u8;
             }
         }
     }
