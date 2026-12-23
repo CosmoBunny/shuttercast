@@ -23,7 +23,7 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 | Windows virtual camera | written | type-checked for Windows; not run on Windows |
 | macOS virtual camera | written | type-checked for macOS; not run on macOS |
 | Desktop app | done | end-to-end with a synthetic phone; window rendered under Xvfb |
-| Phone app | written | Rust library compiled for Android arm64 and Kotlin compiled against API 35; the APK was not assembled and nothing was run on a phone |
+| Phone app | written | the debug APK builds in GitHub Actions; not run on a phone |
 
 ## Design
 
