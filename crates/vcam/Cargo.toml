@@ -1,0 +1,15 @@
+[package]
+name = "shuttercast-vcam"
+description = "Virtual camera backends for Linux, Windows and macOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
