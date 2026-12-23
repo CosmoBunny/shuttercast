@@ -84,12 +84,19 @@ val cargoBuild by tasks.registering {
     }
 }
 
-val copyNativeLibraries by tasks.registering(Copy::class) {
+val copyNativeLibraries by tasks.registering {
     dependsOn(cargoBuild)
-    from(layout.buildDirectory.dir("rust")) {
-        include("**/libshuttercast_android.so")
+    val output = layout.buildDirectory.dir("rust")
+    val destination = layout.projectDirectory.dir("src/main/jniLibs")
+    outputs.dir(destination)
+    doLast {
+        rustTargets.forEach { (abi, target) ->
+            val library = output.get().asFile.resolve("$target/release/libshuttercast_android.so")
+            val abiDirectory = destination.get().asFile.resolve(abi)
+            abiDirectory.mkdirs()
+            library.copyTo(abiDirectory.resolve(library.name), overwrite = true)
+        }
     }
-    into(layout.projectDirectory.dir("src/main/jniLibs"))
 }
 
 tasks.named("preBuild") {
