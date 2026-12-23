@@ -10,6 +10,10 @@ on:
       - Cargo.toml
       - Cargo.lock
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
     name: Build the phone app
@@ -25,6 +29,8 @@ jobs:
           targets: aarch64-linux-android
       - name: Install the SDK and NDK
         run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install "platform-tools" "platforms;android-35" \
             "build-tools;35.0.0" "ndk;27.2.12479018"
