@@ -35,6 +35,19 @@ The camera feeds the encoder surface directly, so frames are never copied
 through application memory. The phone UI shows status and settings; it does not
 render a preview, which lets the screen stay off while streaming.
 
+### Pieces of the phone application
+
+| Piece | Where | Role |
+| --- | --- | --- |
+| UI and streaming core | `crates/android`, a `cdylib` loaded by the activity | Slint window, sender session, TLS, mDNS, packetisation, encryption |
+| Camera service | `CameraService.kt` | Camera2 into the MediaCodec input surface, hardware H.264 encoder, torch and zoom |
+| Bridge | `bridge.rs`, `Native.kt`, `Commands.kt` | Encoded frames pass from Kotlin to Rust as direct byte buffers; control passes back as static calls |
+| Activity | `MainActivity.kt` | Permissions, multicast lock, Wi-Fi address, camera list |
+
+The activity extends `NativeActivity`, which is the activity type the Slint
+Android backend supports. The service runs in the foreground with the camera
+type so that streaming continues when the window is not in front.
+
 ## Latency budget on a LAN
 
 | Stage | Typical |

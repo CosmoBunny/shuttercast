@@ -8,21 +8,23 @@ Windows and macOS.
 
 - [x] Protocol core with tests: framing, control messages, TLS pairing,
       encrypted media, mDNS discovery, sessions over UDP and TCP, rate control
-- [ ] Desktop decoding and pixel conversion
-- [ ] Virtual webcam backends for Linux, Windows and macOS
-- [ ] Desktop application with live preview, device list and settings
+- [x] Desktop decoding and pixel conversion
+- [x] Virtual camera abstraction and the Linux backend
+- [x] Desktop application with live preview, device list and settings
+- [x] Synthetic phone sender and end-to-end tests
+- [ ] Windows and macOS virtual camera backends
 - [ ] Android application: camera service, hardware encoder, Slint UI
-- [ ] End-to-end tests with a synthetic sender
 
 ## 0.2
 
 - [ ] Audio: Opus from the phone, virtual microphone on the desktop
 - [ ] Hardware decode on the desktop (VAAPI, D3D11VA, VideoToolbox)
 - [ ] Signed releases for Linux, Windows, macOS and Android
+- [ ] Move the macOS camera to a CoreMediaIO camera extension
 
 ## 0.3
 
-- [ ] Camera controls: torch, zoom, exposure, focus mode, white balance
+- [ ] Camera controls: exposure, focus mode, white balance
 - [ ] Adaptive resolution and frame rate on weak networks
 - [ ] Background mode and autostart on the desktop
 - [ ] Translations

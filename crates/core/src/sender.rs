@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use rustls::ServerConfig;
 use tokio::io::WriteHalf;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot, watch};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -33,8 +33,11 @@ use crate::session::{
 use crate::tls::{self, Identity};
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_QUEUED_FRAMES: usize = 8;
+const MAX_CONNECTIONS: usize = 8;
 const MIN_BITRATE_KBPS: u32 = 300;
+const MAX_BITRATE_KBPS: u32 = 100_000;
 
 pub trait ClientApproval: Send + Sync {
     fn is_approved(&self, client_id: &str) -> bool;
@@ -154,6 +157,9 @@ struct Shared {
     frame_counter: AtomicU32,
     audio_counter: AtomicU32,
     drop_counter: AtomicU64,
+    owner: watch::Sender<u64>,
+    generation: AtomicU64,
+    connections: AtomicUsize,
 }
 
 impl Shared {
@@ -227,6 +233,31 @@ impl Drop for Session {
     }
 }
 
+struct ConnectionGuard {
+    shared: Arc<Shared>,
+    session: Option<u32>,
+    connected: bool,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        if let Some(session_id) = self.session {
+            self.shared.end_session_for(session_id);
+        }
+        if self.connected {
+            self.shared.emit(SenderEvent::ClientDisconnected);
+        }
+    }
+}
+
+struct ConnectionSlot(Arc<Shared>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct Sender {
     shared: Arc<Shared>,
     events: Option<mpsc::UnboundedReceiver<SenderEvent>>,
@@ -263,6 +294,7 @@ impl Sender {
             (false, _) => None,
         };
         let (events, events_rx) = mpsc::unbounded_channel();
+        let (owner, _) = watch::channel(0u64);
         let shared = Arc::new(Shared {
             config,
             tls_config,
@@ -273,6 +305,9 @@ impl Sender {
             frame_counter: AtomicU32::new(0),
             audio_counter: AtomicU32::new(0),
             drop_counter: AtomicU64::new(0),
+            owner,
+            generation: AtomicU64::new(0),
+            connections: AtomicUsize::new(0),
         });
         let (shutdown, shutdown_rx) = oneshot::channel();
         tokio::spawn(accept_loop(
@@ -400,7 +435,7 @@ async fn accept_loop(
     advertiser: Option<Advertiser>,
     mut shutdown: oneshot::Receiver<()>,
 ) {
-    let mut current: Option<tokio::task::JoinHandle<()>> = None;
+    let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     loop {
         tokio::select! {
             _ = &mut shutdown => break,
@@ -413,23 +448,25 @@ async fn accept_loop(
                         continue;
                     }
                 };
-                if let Some(handle) = current.take() {
-                    handle.abort();
-                    shared.end_session();
-                    shared.emit(SenderEvent::ClientDisconnected);
+                if shared.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    shared.connections.fetch_sub(1, Ordering::SeqCst);
+                    drop(stream);
+                    continue;
                 }
+                let generation = shared.generation.fetch_add(1, Ordering::Relaxed) + 1;
                 let shared = shared.clone();
-                current = Some(tokio::spawn(async move {
-                    if let Err(err) = serve(shared.clone(), stream, peer).await {
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(tokio::spawn(async move {
+                    let _slot = ConnectionSlot(shared.clone());
+                    if let Err(err) = serve(shared, stream, peer, generation).await {
                         tracing::warn!(%peer, %err, "the session ended with an error");
                     }
-                    shared.end_session();
                 }));
             }
         }
     }
-    if let Some(handle) = current.take() {
-        handle.abort();
+    for task in tasks {
+        task.abort();
     }
     shared.end_session();
     if let Some(advertiser) = advertiser {
@@ -442,12 +479,17 @@ async fn send(writer: &Writer, message: &Message) -> Result<()> {
     control::write_message(&mut *writer, message).await
 }
 
-async fn serve(shared: Arc<Shared>, stream: TcpStream, peer: SocketAddr) -> Result<()> {
+async fn serve(
+    shared: Arc<Shared>,
+    stream: TcpStream,
+    peer: SocketAddr,
+    generation: u64,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     let acceptor = TlsAcceptor::from(shared.tls_config.clone());
-    let tls = acceptor
-        .accept(stream)
+    let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream))
         .await
+        .map_err(|_| Error::Timeout)?
         .map_err(|err| Error::Tls(err.to_string()))?;
     let secret = tls
         .get_ref()
@@ -460,59 +502,81 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, peer: SocketAddr) -> Resu
     let (mut reader, writer) = tokio::io::split(tls);
     let writer: Writer = Arc::new(AsyncMutex::new(writer));
     let mut records = RecordReader::new();
-    let mut connected = false;
+    let mut guard = ConnectionGuard {
+        shared: shared.clone(),
+        session: None,
+        connected: false,
+    };
+    let mut owner = shared.owner.subscribe();
     let mut session: Option<Session> = None;
 
     send(&writer, &Message::Hello(shared.hello())).await?;
 
-    let outcome = loop {
-        let message =
-            match tokio::time::timeout(IDLE_TIMEOUT, records.read_message(&mut reader)).await {
-                Ok(Ok(message)) => message,
-                Ok(Err(Error::Closed)) => break Ok(()),
-                Ok(Err(err)) => break Err(err),
-                Err(_) => {
-                    tracing::info!(%peer, "the receiver went idle, closing the session");
-                    break Ok(());
+    loop {
+        let message = tokio::select! {
+            changed = owner.changed() => {
+                if changed.is_err() || (guard.session.is_some() && *owner.borrow() != generation) {
+                    break;
                 }
-            };
+                continue;
+            }
+            read = tokio::time::timeout(IDLE_TIMEOUT, records.read_message(&mut reader)) => {
+                match read {
+                    Ok(Ok(message)) => message,
+                    Ok(Err(Error::Closed)) => break,
+                    Ok(Err(err)) => return Err(err),
+                    Err(_) => {
+                        tracing::info!(%peer, "the receiver went idle, closing the session");
+                        break;
+                    }
+                }
+            }
+        };
         let flow = handle(
             &shared,
             &writer,
             &key,
             peer,
+            generation,
             message,
             &mut session,
-            &mut connected,
+            &mut guard,
         )
         .await;
         match flow {
             Ok(std::ops::ControlFlow::Continue(())) => {}
-            Ok(std::ops::ControlFlow::Break(())) => break Ok(()),
-            Err(err) => break Err(err),
+            Ok(std::ops::ControlFlow::Break(())) => break,
+            Err(err) => return Err(err),
         }
-    };
-
-    if let Some(session) = session {
-        let session_id = session.session_id;
-        drop(session);
-        shared.end_session_for(session_id);
     }
-    if connected {
-        shared.emit(SenderEvent::ClientDisconnected);
-    }
-    outcome
+    drop(session);
+    drop(guard);
+    Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle(
     shared: &Arc<Shared>,
     writer: &Writer,
     key: &Arc<MediaKey>,
     peer: SocketAddr,
+    generation: u64,
     message: Message,
     session: &mut Option<Session>,
-    connected: &mut bool,
+    guard: &mut ConnectionGuard,
 ) -> Result<std::ops::ControlFlow<()>> {
+    let needs_pairing = !matches!(
+        message,
+        Message::PairRequest(_) | Message::Ping(_) | Message::Goodbye
+    );
+    if needs_pairing && !guard.connected {
+        let error = ErrorMessage {
+            code: "not_paired".into(),
+            message: "send pair_request and wait for approval before starting a stream".into(),
+        };
+        send(writer, &Message::Error(error)).await?;
+        return Err(Error::PairingRejected("the client is not paired".into()));
+    }
     match message {
         Message::PairRequest(request) => {
             if request.protocol != PROTOCOL_VERSION {
@@ -549,7 +613,7 @@ async fn handle(
             if !approved {
                 return Err(Error::PairingRejected("the phone declined".into()));
             }
-            *connected = true;
+            guard.connected = true;
             shared.emit(SenderEvent::ClientConnected {
                 client_name: request.client_name,
             });
@@ -558,12 +622,16 @@ async fn handle(
             if let Some(previous) = session.take() {
                 previous.stop(shared);
             }
-            *session = Some(start_session(shared, writer, key, peer, start).await?);
+            let _ = shared.owner.send(generation);
+            let started = start_session(shared, writer, key, peer, start).await?;
+            guard.session = Some(started.session_id);
+            *session = Some(started);
         }
         Message::StopStream => {
             if let Some(previous) = session.take() {
                 previous.stop(shared);
             }
+            guard.session = None;
             let stopped = StreamStopped {
                 reason: "stopped by the receiver".into(),
             };
@@ -628,7 +696,7 @@ async fn start_session(
             let socket = UdpSocket::bind(bind).await?;
             let media_port = socket.local_addr()?.port();
             let destination = SocketAddr::new(peer.ip(), start.media_port);
-            tokio::spawn(run_udp_media(
+            let task = tokio::spawn(run_udp_media(
                 shared.clone(),
                 socket,
                 channel,
@@ -638,6 +706,7 @@ async fn start_session(
                 writer.clone(),
                 cancelled,
             ));
+            supervise(shared, session_id, task);
             StreamReady {
                 session_id,
                 media_port,
@@ -645,7 +714,8 @@ async fn start_session(
             }
         }
         Transport::Tcp => {
-            tokio::spawn(run_tcp_media(channel, writer.clone(), counters, cancelled));
+            let task = tokio::spawn(run_tcp_media(channel, writer.clone(), counters, cancelled));
+            supervise(shared, session_id, task);
             StreamReady {
                 session_id,
                 media_port: 0,
@@ -658,12 +728,25 @@ async fn start_session(
         start.video.clone(),
         start.audio.clone(),
     ));
-    let ceiling = start.video.bitrate_kbps.max(1);
+    let ceiling = start
+        .video
+        .bitrate_kbps
+        .clamp(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS);
     Ok(Session {
         session_id,
         cancel: Some(cancel),
-        rate: RateController::new(MIN_BITRATE_KBPS.min(ceiling), ceiling),
+        rate: RateController::new(MIN_BITRATE_KBPS, ceiling),
     })
+}
+
+fn supervise(shared: &Arc<Shared>, session_id: u32, task: tokio::task::JoinHandle<()>) {
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        if task.await.is_err() {
+            tracing::error!(session_id, "the media task panicked");
+            shared.end_session_for(session_id);
+        }
+    });
 }
 
 async fn run_udp_media(
@@ -685,6 +768,11 @@ async fn run_udp_media(
         tokio::select! {
             _ = &mut cancelled => break,
             frame = channel.next() => {
+                if fragmenter.seq() > u32::MAX / 2 {
+                    tracing::warn!("the packet counter is exhausted, ending the session");
+                    shared.end_session_for(channel.session_id);
+                    break;
+                }
                 let packets = match fragmenter.split(frame.kind, frame.id, frame.timestamp_us, frame.flags, &frame.data) {
                     Ok(packets) => packets,
                     Err(err) => {

@@ -21,9 +21,11 @@ impl RateController {
 
     pub fn on_feedback(&mut self, loss_permille: u32, received_kbps: u32) -> Option<u32> {
         let raw = if loss_permille > 20 {
-            self.target * 85 / 100
-        } else if loss_permille < 5 && received_kbps * 10 >= self.target * 9 {
-            self.target * 105 / 100 + 1
+            self.target.saturating_mul(85) / 100
+        } else if loss_permille < 5
+            && received_kbps.saturating_mul(10) >= self.target.saturating_mul(9)
+        {
+            self.target.saturating_mul(105) / 100 + 1
         } else {
             self.target
         };

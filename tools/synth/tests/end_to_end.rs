@@ -10,6 +10,7 @@ const OUTPUT_FRAME: usize = WIDTH * HEIGHT * 2;
 struct Phone {
     child: Child,
     port: u16,
+    _stdout: BufReader<std::process::ChildStdout>,
 }
 
 impl Phone {
@@ -39,17 +40,28 @@ impl Phone {
             .stdout(Stdio::piped())
             .spawn()
             .expect("the synthetic phone can be started");
-        let stdout = BufReader::new(child.stdout.take().expect("the phone logs to stdout"));
-        let port = stdout
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|line| {
-                let address = line.split("address=").nth(1)?;
-                let port = address.split_whitespace().next()?;
-                port.rsplit(':').next()?.parse::<u16>().ok()
-            })
-            .expect("the synthetic phone reports the port it listens on");
-        Self { child, port }
+        let mut stdout = BufReader::new(child.stdout.take().expect("the phone logs to stdout"));
+        let mut port = None;
+        let mut line = String::new();
+        while port.is_none() && stdout.read_line(&mut line).is_ok_and(|read| read > 0) {
+            port = line.split_whitespace().find_map(|token| {
+                let (_, port) = token.rsplit_once(':')?;
+                port.parse::<u16>().ok()
+            });
+            line.clear();
+        }
+        match port {
+            Some(port) => Self {
+                child,
+                port,
+                _stdout: stdout,
+            },
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the synthetic phone did not report the port it listens on");
+            }
+        }
     }
 }
 

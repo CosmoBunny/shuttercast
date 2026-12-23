@@ -21,7 +21,7 @@ control port. TXT properties:
 | Key | Meaning |
 | --- | --- |
 | `v` | Protocol version, `1` |
-| `id` | Device id, 32 lowercase hex characters |
+| `id` | Device id, lowercase hex; the phone uses the SHA-256 fingerprint of its certificate |
 | `name` | Human readable device name |
 | `code` | Six digit pairing code (section 2) |
 | `caps` | Comma separated video codecs, e.g. `h264,hevc,av1` |

@@ -1,0 +1,325 @@
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
+use jni::objects::{JByteArray, JByteBuffer, JObject, JObjectArray, JString, JValue};
+use jni::{Env, EnvUnowned, JavaVM};
+
+use crate::phone::{self, StartConfig};
+use shuttercast_core::session::{CameraInfo, Facing};
+
+static JVM: OnceLock<JavaVM> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    vm: *mut jni::sys::JavaVM,
+    _reserved: *mut std::ffi::c_void,
+) -> jni::sys::jint {
+    let _ = JVM.set(unsafe { JavaVM::from_raw(vm) });
+    jni::sys::JNI_VERSION_1_6
+}
+
+fn text(env: &Env, value: &JString) -> JniResult<String> {
+    Ok(value.mutf8_chars(env)?.into())
+}
+
+pub fn start_camera(width: u32, height: u32, fps: u32, bitrate_kbps: u32, camera_id: &str) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        let id = env.new_string(camera_id)?;
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("startCamera"),
+            jni::jni_sig!("(IIIILjava/lang/String;)V"),
+            &[
+                JValue::Int(width as i32),
+                JValue::Int(height as i32),
+                JValue::Int(fps as i32),
+                JValue::Int(bitrate_kbps as i32),
+                JValue::Object(&JObject::from(id)),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot start the camera service");
+    }
+}
+
+pub fn stop_camera() {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("stopCamera"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot stop the camera service");
+    }
+}
+
+pub fn request_keyframe() {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("requestKeyFrame"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot request a keyframe");
+    }
+}
+
+pub fn set_bitrate(kbps: u32) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("setBitrate"),
+            jni::jni_sig!("(I)V"),
+            &[JValue::Int(kbps as i32)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the bitrate");
+    }
+}
+
+pub fn set_torch(on: bool) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("setTorch"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(on)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot switch the torch");
+    }
+}
+
+pub fn set_zoom(factor: f32) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("setZoom"),
+            jni::jni_sig!("(F)V"),
+            &[JValue::Float(factor)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the zoom");
+    }
+}
+
+pub fn set_mirror(on: bool) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("setMirror"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(on)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the mirror setting");
+    }
+}
+
+pub fn set_rotation(degrees: u16) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            jni::jni_str!("app/shuttercast/Commands"),
+            jni::jni_str!("setRotation"),
+            jni::jni_sig!("(I)V"),
+            &[JValue::Int(i32::from(degrees))],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the rotation");
+    }
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn start<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    address: JString<'local>,
+    device_name: JString<'local>,
+    model: JString<'local>,
+    os: JString<'local>,
+    files_dir: JString<'local>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let address = text(env, &address)?;
+            let parsed = address
+                .parse::<IpAddr>()
+                .unwrap_or(IpAddr::from([0, 0, 0, 0]));
+            phone::start(StartConfig {
+                files_dir: PathBuf::from(text(env, &files_dir)?),
+                address: parsed,
+                device_name: text(env, &device_name)?,
+                model: text(env, &model)?,
+                os: text(env, &os)?,
+            });
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn set_camera_info<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    cameras: JObjectArray<'local, JString<'local>>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let count = cameras.len(env)?;
+            let mut parsed = Vec::with_capacity(count);
+            for index in 0..count {
+                let item = cameras.get_element(env, index)?;
+                let fields: Vec<String> =
+                    text(env, &item)?.split('|').map(str::to_string).collect();
+                if fields.len() < 4 {
+                    continue;
+                }
+                parsed.push(CameraInfo {
+                    id: fields[0].clone(),
+                    label: fields[1].clone(),
+                    facing: match fields[2].as_str() {
+                        "front" => Facing::Front,
+                        "external" => Facing::External,
+                        _ => Facing::Back,
+                    },
+                    rotation: fields[3].parse().unwrap_or_default(),
+                });
+            }
+            phone::set_cameras(parsed);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn set_codec_config<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    data: JByteArray<'local>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            phone::set_codec_config(env.convert_byte_array(&data)?);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn push_video<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    buffer: JByteBuffer<'local>,
+    size: jni::sys::jint,
+    timestamp_us: jni::sys::jlong,
+    keyframe: bool,
+    rotation: jni::sys::jint,
+    mirror: bool,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            if let Some(data) = direct_bytes(env, &buffer, size) {
+                phone::push_video(
+                    data,
+                    timestamp_us.max(0) as u64,
+                    keyframe,
+                    rotation as u16,
+                    mirror,
+                );
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn push_audio<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    buffer: JByteBuffer<'local>,
+    size: jni::sys::jint,
+    timestamp_us: jni::sys::jlong,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            if let Some(data) = direct_bytes(env, &buffer, size) {
+                phone::push_audio(data, timestamp_us.max(0) as u64);
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+fn direct_bytes<'a>(
+    env: &mut Env,
+    buffer: &'a JByteBuffer,
+    size: jni::sys::jint,
+) -> Option<&'a [u8]> {
+    if size <= 0 {
+        return None;
+    }
+    let position = env
+        .call_method(buffer, jni::jni_str!("position"), jni::jni_sig!("()I"), &[])
+        .and_then(|value| value.i())
+        .ok()?;
+    let capacity = env
+        .call_method(buffer, jni::jni_str!("capacity"), jni::jni_sig!("()I"), &[])
+        .and_then(|value| value.i())
+        .ok()?;
+    let start = usize::try_from(position).ok()?;
+    let length = usize::try_from(size).ok()?;
+    if start.checked_add(length)? > usize::try_from(capacity).ok()? {
+        return None;
+    }
+    let address = env.get_direct_buffer_address(buffer).ok()?;
+    if address.is_null() {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(address.add(start), length) })
+}

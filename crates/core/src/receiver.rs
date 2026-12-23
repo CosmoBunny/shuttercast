@@ -18,7 +18,9 @@ use crate::control::{
 };
 use crate::crypto::{self, MediaKey};
 use crate::error::{Error, Result};
-use crate::packet::{Depacketizer, Frame, HEADER_LEN, Header, Kind, Packet};
+use crate::packet::{
+    Depacketizer, Frame, HEADER_LEN, Header, Kind, MAX_TCP_PAYLOAD, MAX_UDP_PAYLOAD, Packet,
+};
 use crate::session::Transport;
 use crate::tls;
 
@@ -278,7 +280,15 @@ impl Receiver {
             ready.session_id,
             closed.subscribe(),
         ));
-        let depacketizer = Arc::new(Mutex::new(Depacketizer::new(ASSEMBLE_TIMEOUT)));
+        let largest_fragment = if ready.encrypted {
+            MAX_UDP_PAYLOAD + crypto::TAG_LEN
+        } else {
+            MAX_TCP_PAYLOAD
+        };
+        let depacketizer = Arc::new(Mutex::new(Depacketizer::with_max_payload(
+            ASSEMBLE_TIMEOUT,
+            largest_fragment,
+        )));
         let pipeline = Pipeline::new(
             ready.session_id,
             ready.encrypted,
@@ -484,6 +494,9 @@ impl Pipeline {
     }
 
     fn handle_record(&mut self, bytes: &[u8], now: Instant) {
+        if bytes.len() > HEADER_LEN + MAX_TCP_PAYLOAD {
+            return;
+        }
         let Ok(packet) = Packet::decode(bytes) else {
             return;
         };

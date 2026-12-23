@@ -13,6 +13,15 @@ same network can reach it, so the protocol assumes an untrusted network:
   from the TLS session, so they never travel on the network.
 - Nothing is sent to the internet. Shuttercast has no accounts, no telemetry
   and no update pings.
+- The receiver's `client_id` is a bearer secret: a computer that learns an
+  approved id can connect as that computer. It is stored in the desktop
+  configuration file and never sent in the clear.
+
+## Known limits
+
+- Audio is specified in the protocol but not implemented yet.
+- The media nonce is derived from a per-session packet counter. A session ends
+  before the counter can wrap.
 
 ## Reporting a vulnerability
 

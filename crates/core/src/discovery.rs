@@ -28,7 +28,10 @@ impl Advertiser {
         address: IpAddr,
         port: u16,
     ) -> Result<Self> {
-        let host = format!("shuttercast-{}.local.", &id[..id.len().min(12)]);
+        let host = format!(
+            "shuttercast-{}.local.",
+            id.chars().take(12).collect::<String>()
+        );
         let caps = codecs.join(",");
         let properties = [
             ("v", "1"),

@@ -1,3 +1,167 @@
-export component MainWindow inherits Window {
-    Text { text: "Shuttercast"; }
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 48px;
+    border-radius: 12px;
+    background: !root.enabled ? #1b2030 : (root.primary ? (touch.has-hover ? #6a9dff : #4f8cff) : (touch.has-hover ? #262c3a : #1d2230));
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.enabled ? (root.primary ? #ffffff : #e6e9ef) : #5d6578;
+        font-size: 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    callback changed();
+    height: 44px;
+    border-radius: 10px;
+    background: touch.has-hover ? #262c3a : #1d2230;
+    touch := TouchArea {
+        clicked => {
+            root.current-index = Math.mod(root.current-index + 1, Math.max(1, root.model.length));
+            root.changed();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.model[root.current-index];
+            color: #e6e9ef;
+            font-size: 15px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "›";
+            color: #8b93a7;
+            font-size: 20px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: #8b93a7;
+    font-size: 12px;
+}
+
+export component AppWindow inherits Window {
+    title: "Shuttercast";
+    preferred-width: 400px;
+    preferred-height: 780px;
+    background: #0d0f14;
+
+    in-out property <string> status: "Starting…";
+    in-out property <string> code: "------";
+    in-out property <bool> running: false;
+    in-out property <string> address: "";
+    in-out property <string> stats: "";
+    in-out property <[string]> camera-names: [];
+    in-out property <int> selected-camera: 0;
+
+    callback toggle-requested();
+    callback settings-changed();
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        Text {
+            text: "Shuttercast";
+            font-size: 28px;
+            font-weight: 700;
+            color: #f2f4f8;
+        }
+        Text {
+            text: root.status;
+            font-size: 14px;
+            color: #8b93a7;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            border-radius: 16px;
+            background: #171b24;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: "PAIRING CODE";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #5d6578;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.code;
+                    font-size: 44px;
+                    font-weight: 700;
+                    color: #4f8cff;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Your computer asks for this code the first time it connects.";
+                    font-size: 12px;
+                    color: #8b93a7;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Pill {
+            text: root.running ? "Stop" : "Start";
+            primary: !root.running;
+            clicked => {
+                root.toggle-requested();
+            }
+        }
+        Rectangle {
+            border-radius: 16px;
+            background: #171b24;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                FieldLabel {
+                    text: "Camera";
+                }
+                Choice {
+                    model: root.camera-names;
+                    current-index <=> root.selected-camera;
+                    changed => {
+                        root.settings-changed();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        Text {
+            text: root.stats;
+            color: #8b93a7;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.address != "" ? "This phone is at " + root.address : "Connect to Wi-Fi to stream";
+            color: #5d6578;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "shuttercast-vcam-dal"
+description = "CoreMediaIO DAL plugin that exposes Shuttercast frames as a virtual camera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "shuttercast_dal"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cidre = { version = "0.30", default-features = false, features = ["cm", "cmio", "cv"] }
+libc.workspace = true

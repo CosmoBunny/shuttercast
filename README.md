@@ -6,9 +6,24 @@ Shuttercast streams the camera of an Android phone to a computer and exposes it
 as a regular webcam. It is free software under the GNU General Public License
 v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 
-> Early development. The protocol core is implemented and tested; the desktop
-> and Android applications are being built on top of it. See the
-> [roadmap](docs/ROADMAP.md) for what exists today and what comes next.
+![The desktop app while streaming](docs/screenshots/desktop.png)
+
+> Early development. The protocol, the desktop app and the Linux virtual camera
+> are implemented and tested. The phone app and the Windows and macOS virtual
+> cameras are written but have not been run on real hardware yet. See the
+> [roadmap](docs/ROADMAP.md).
+
+## What works today
+
+| Piece | State | How it was checked |
+| --- | --- | --- |
+| Protocol core | done | 33 unit and session tests over real TLS, on UDP and TCP |
+| Desktop decoding | done | decoded frames compared with the FFmpeg command line |
+| Linux virtual camera | done | unit tests; the build sandbox has no loopback device, so it has not been driven on one |
+| Windows virtual camera | written | type-checked for Windows; not run on Windows |
+| macOS virtual camera | written | type-checked for macOS; not run on macOS |
+| Desktop app | done | end-to-end with a synthetic phone; window rendered under Xvfb |
+| Phone app | written | compiled for Android arm64; not run on a phone |
 
 ## Design
 
@@ -16,7 +31,7 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 | --- | --- |
 | Core | Rust, shared by both ends ([crates/core](crates/core)) |
 | User interface | [Slint](https://slint.dev) on Android and on the desktop |
-| Video | Hardware H.264, HEVC or AV1 encode on the phone, FFmpeg decode on the desktop |
+| Video | Hardware H.264 encode on the phone, FFmpeg decode on the desktop |
 | Transport | UDP over Wi-Fi, TCP over USB (`adb forward`), TLS 1.3 control channel |
 | Encryption | AES-128-GCM media keys exported from the TLS session |
 | Discovery | mDNS, with pairing by a six digit code |
@@ -34,6 +49,52 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 └──────────────────────────────┘                                            └───────────────────────────────┘
 ```
 
+## Getting started
+
+### Desktop
+
+Install the FFmpeg development libraries and Rust, then build:
+
+```sh
+cargo build --release -p shuttercast-desktop
+```
+
+On Linux, load the loopback module once so that a virtual camera exists:
+
+```sh
+sudo modprobe v4l2loopback exclusive_caps=1 card_label=Shuttercast
+```
+
+### Phone
+
+The phone app is a Gradle project that builds the Rust library with the
+Android NDK:
+
+```sh
+rustup target add aarch64-linux-android
+cd android
+gradle :app:assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Set `ANDROID_HOME` and `ANDROID_NDK_HOME` (or install the NDK through
+`sdkmanager`). Gradle 8.11 and JDK 17 are expected.
+
+### Use it
+
+1. Start Shuttercast on the phone and press Start. It shows a six digit code.
+2. Start Shuttercast on the computer. The phone appears in the list.
+3. Click it and confirm the code. The camera starts streaming.
+
+For USB, enable USB debugging on the phone and plug it in. The phone appears
+as a USB device when `adb` is on the PATH.
+
+The desktop app also runs without a window:
+
+```sh
+shuttercast --headless --connect 192.168.1.20:4747 --accept-new
+```
+
 ## Repository layout
 
 | Path | Contents |
@@ -44,7 +105,7 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 | `crates/desktop` | Desktop receiver application |
 | `crates/android` | Android sender library: Slint UI, JNI bridge, streaming core |
 | `android` | Gradle project: camera service, permissions, packaging |
-| `tools/synth` | Synthetic phone sender used by end-to-end tests and benchmarks |
+| `tools/synth` | Synthetic phone sender used by end-to-end tests |
 
 ## Documentation
 

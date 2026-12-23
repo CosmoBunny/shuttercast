@@ -1,0 +1,4 @@
+-keep class app.shuttercast.Native { *; }
+-keep class app.shuttercast.Commands { *; }
+-keep class app.shuttercast.CameraService { *; }
+-keep class app.shuttercast.MainActivity { *; }

@@ -1,12 +1,20 @@
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as backend;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use unsupported as backend;
+#[cfg(target_os = "windows")]
+use windows as backend;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -98,7 +106,7 @@ mod tests {
         assert_eq!(Format::new(640, 480).pixel, PixelFormat::Yuyv);
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     #[test]
     fn other_platforms_report_no_devices() {
         assert!(devices().unwrap().is_empty());

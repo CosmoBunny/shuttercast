@@ -3,7 +3,7 @@ mod pattern;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -200,10 +200,11 @@ async fn main() -> Result<()> {
     let mut stream: Option<Stream> = None;
     let mut ticker =
         tokio::time::interval(Duration::from_micros(1_000_000 / u64::from(options.fps)));
-    let deadline = Instant::now() + Duration::from_secs(options.seconds);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(options.seconds);
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
+            _ = tokio::time::sleep_until(deadline) => break,
             event = events.recv() => match event {
                 Some(SenderEvent::StreamStarted(video, _)) => {
                     match Stream::new(&video, options.dump_yuv.clone()) {
@@ -247,9 +248,6 @@ async fn main() -> Result<()> {
                     stream = None;
                 }
             }
-        }
-        if Instant::now() >= deadline {
-            break;
         }
     }
     sender.stop();

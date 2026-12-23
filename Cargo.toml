@@ -1,11 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["crates/codec", "crates/core", "crates/desktop", "crates/vcam", "tools/synth"]
+members = [
+    "crates/android",
+    "crates/codec",
+    "crates/core",
+    "crates/vcam-dal",
+    "crates/desktop",
+    "crates/vcam",
+    "tools/synth",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "GPL-3.0-only"
 repository = "https://github.com/shubhu121/shuttercast"
 

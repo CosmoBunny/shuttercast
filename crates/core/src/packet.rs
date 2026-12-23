@@ -8,6 +8,7 @@ pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 24;
 pub const MAX_UDP_PAYLOAD: usize = 1200;
 pub const MAX_TCP_PAYLOAD: usize = 60_000;
+pub const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
 
 pub const FLAG_KEY: u8 = 1 << 0;
 pub const FLAG_END: u8 = 1 << 1;
@@ -269,6 +270,7 @@ pub struct RxStats {
 struct Pending {
     fragments: Vec<Option<Vec<u8>>>,
     received: u16,
+    bytes: usize,
     flags: u8,
     timestamp_us: u32,
     first_seen: Instant,
@@ -283,6 +285,8 @@ pub struct Depacketizer {
     stats: RxStats,
     max_pending: usize,
     timeout: Duration,
+    max_payload: usize,
+    pending_bytes: usize,
 }
 
 fn is_older(a: u32, b: u32) -> bool {
@@ -291,6 +295,10 @@ fn is_older(a: u32, b: u32) -> bool {
 
 impl Depacketizer {
     pub fn new(timeout: Duration) -> Self {
+        Self::with_max_payload(timeout, MAX_TCP_PAYLOAD)
+    }
+
+    pub fn with_max_payload(timeout: Duration, max_payload: usize) -> Self {
         Self {
             pending: BTreeMap::new(),
             newest_seen: None,
@@ -300,6 +308,8 @@ impl Depacketizer {
             stats: RxStats::default(),
             max_pending: 8,
             timeout,
+            max_payload,
+            pending_bytes: 0,
         }
     }
 
@@ -313,11 +323,17 @@ impl Depacketizer {
 
     pub fn reset(&mut self) {
         self.pending.clear();
+        self.pending_bytes = 0;
         self.waiting_for_key = true;
     }
 
     pub fn push(&mut self, header: &Header, payload: &[u8], now: Instant) -> Option<Frame> {
         self.account_seq(header.seq);
+        if payload.len() > self.max_payload {
+            self.stats.frames_dropped += 1;
+            self.reset();
+            return None;
+        }
 
         if let Some(newest) = self.newest_seen
             && is_older(header.frame_id, newest)
@@ -351,36 +367,49 @@ impl Depacketizer {
             let id = header.frame_id;
             let stale: Vec<u32> = self.pending.keys().copied().filter(|k| *k < id).collect();
             for key in stale {
-                self.pending.remove(&key);
-                self.stats.frames_dropped += 1;
+                if let Some(removed) = self.pending.remove(&key) {
+                    self.pending_bytes -= removed.bytes;
+                    self.stats.frames_dropped += 1;
+                }
             }
         } else if self.waiting_for_key {
             self.stats.frames_dropped += 1;
             return None;
         }
 
+        if let Some(existing) = self.pending.get(&header.frame_id)
+            && existing.fragments.len() != header.frag_count as usize
+        {
+            self.stats.frames_dropped += 1;
+            self.reset();
+            return None;
+        }
         let entry = self
             .pending
             .entry(header.frame_id)
             .or_insert_with(|| Pending {
                 fragments: vec![None; header.frag_count as usize],
                 received: 0,
+                bytes: 0,
                 flags: header.flags,
                 timestamp_us: header.timestamp_us,
                 first_seen: now,
             });
         let index = header.frag_index as usize;
-        if index < entry.fragments.len() && entry.fragments[index].is_none() {
+        if entry.fragments[index].is_none() {
             entry.fragments[index] = Some(payload.to_vec());
             entry.received += 1;
+            entry.bytes += payload.len();
+            self.pending_bytes += payload.len();
         }
-        let complete = entry.received == header.frag_count as u16;
+        let complete = entry.received as usize == entry.fragments.len();
         if !complete {
             self.evict_excess();
             return None;
         }
 
         let pending = self.pending.remove(&header.frame_id)?;
+        self.pending_bytes -= pending.bytes;
         let lost: Vec<u32> = self
             .pending
             .keys()
@@ -389,8 +418,10 @@ impl Depacketizer {
             .collect();
         let had_loss = !lost.is_empty();
         for key in lost {
-            self.pending.remove(&key);
-            self.stats.frames_dropped += 1;
+            if let Some(removed) = self.pending.remove(&key) {
+                self.pending_bytes -= removed.bytes;
+                self.stats.frames_dropped += 1;
+            }
         }
         if !header.is_key() && (self.waiting_for_key || had_loss) {
             self.waiting_for_key = true;
@@ -426,8 +457,10 @@ impl Depacketizer {
             .map(|(key, _)| *key)
             .collect();
         for key in &expired {
-            self.pending.remove(key);
-            self.stats.frames_dropped += 1;
+            if let Some(removed) = self.pending.remove(key) {
+                self.pending_bytes -= removed.bytes;
+                self.stats.frames_dropped += 1;
+            }
         }
         if !expired.is_empty() {
             self.waiting_for_key = true;
@@ -436,11 +469,13 @@ impl Depacketizer {
     }
 
     fn evict_excess(&mut self) {
-        while self.pending.len() > self.max_pending {
+        while self.pending.len() > self.max_pending || self.pending_bytes > MAX_PENDING_BYTES {
             let Some(oldest) = self.pending.keys().next().copied() else {
                 break;
             };
-            self.pending.remove(&oldest);
+            if let Some(removed) = self.pending.remove(&oldest) {
+                self.pending_bytes -= removed.bytes;
+            }
             self.stats.frames_dropped += 1;
             self.waiting_for_key = true;
         }
@@ -681,6 +716,34 @@ mod tests {
         assert_eq!(stats.packets_late, 2);
         assert_eq!(stats.packets_lost, 1);
         assert_eq!(stats.frames_delivered, 4);
+    }
+
+    #[test]
+    fn fragments_that_disagree_about_the_frame_are_refused() {
+        let mut depacketizer = Depacketizer::new(Duration::from_millis(30));
+        let now = Instant::now();
+        let mut header = header(Kind::Video, FLAG_KEY);
+        header.frag_index = 0;
+        header.frag_count = 3;
+        assert!(depacketizer.push(&header, &[1; 10], now).is_none());
+        header.frag_index = 1;
+        header.frag_count = 1;
+        assert!(depacketizer.push(&header, &[2; 4], now).is_none());
+        assert!(depacketizer.waiting_for_key());
+        assert_eq!(depacketizer.stats().frames_delivered, 0);
+    }
+
+    #[test]
+    fn oversized_fragments_are_refused() {
+        let mut depacketizer = Depacketizer::with_max_payload(Duration::from_millis(30), 100);
+        let now = Instant::now();
+        let mut header = header(Kind::Video, FLAG_KEY);
+        header.frag_index = 0;
+        header.frag_count = 1;
+        assert!(depacketizer.push(&header, &[0; 101], now).is_none());
+        assert!(depacketizer.waiting_for_key());
+        header.frame_id += 1;
+        assert!(depacketizer.push(&header, &[7; 100], now).is_some());
     }
 
     #[test]
