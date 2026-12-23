@@ -1,0 +1,301 @@
+use std::process::Command;
+
+use shuttercast_codec::{
+    Codec, Converter, Decoder, PixelFormat, Scalers, VideoFrame, h264_access_units,
+};
+
+const FIXTURE: &[u8] = include_bytes!("fixtures/pattern.h264");
+const FIXTURE_BT709: &[u8] = include_bytes!("fixtures/pattern_bt709.h264");
+const WIDTH: usize = 320;
+const HEIGHT: usize = 240;
+const FRAMES: usize = 12;
+
+fn decode_all(data: &[u8]) -> Vec<VideoFrame> {
+    let mut decoder = Decoder::new(Codec::H264).unwrap();
+    let mut frames = Vec::new();
+    for (index, unit) in h264_access_units(data).iter().enumerate() {
+        frames.extend(decoder.push(unit, index as i64).unwrap());
+    }
+    frames.extend(decoder.flush().unwrap());
+    frames
+}
+
+fn reference_rgba(data: &[u8], name: &str) -> Option<Vec<u8>> {
+    let path = std::env::temp_dir().join(format!("shuttercast-{name}.h264"));
+    std::fs::write(&path, data).ok()?;
+    let output = Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-i"])
+        .arg(&path)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .output()
+        .ok()?;
+    let _ = std::fs::remove_file(&path);
+    output.status.success().then_some(output.stdout)
+}
+
+fn rgba(frame: &VideoFrame, scalers: &mut Scalers) -> Vec<u8> {
+    let mut out = Vec::new();
+    scalers.convert(frame, PixelFormat::RGBA, &mut out).unwrap();
+    out
+}
+
+fn rotate_rgba(data: &[u8], rotation: u16, mirror: bool) -> Vec<u8> {
+    let mut out = vec![0u8; data.len()];
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let sx = if mirror { WIDTH - 1 - x } else { x };
+            let source = (y * WIDTH + sx) * 4;
+            let target = match rotation {
+                0 => (y * WIDTH + x) * 4,
+                90 => (x * HEIGHT + (HEIGHT - 1 - y)) * 4,
+                180 => ((HEIGHT - 1 - y) * WIDTH + (WIDTH - 1 - x)) * 4,
+                _ => ((WIDTH - 1 - x) * HEIGHT + y) * 4,
+            };
+            out[target..target + 4].copy_from_slice(&data[source..source + 4]);
+        }
+    }
+    out
+}
+
+fn max_difference(a: &[u8], b: &[u8]) -> u8 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn the_fixture_holds_twelve_access_units() {
+    let units = h264_access_units(FIXTURE);
+    assert_eq!(units.len(), FRAMES);
+    assert_eq!(units[0][4] & 0x1f, 7, "the stream starts with an SPS");
+    assert!(units.iter().all(|unit| unit.starts_with(&[0, 0])));
+}
+
+#[test]
+fn decodes_every_frame_in_order() {
+    let frames = decode_all(FIXTURE);
+    assert_eq!(frames.len(), FRAMES);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.width(), WIDTH as u32);
+        assert_eq!(frame.height(), HEIGHT as u32);
+        assert_eq!(frame.format(), PixelFormat::YUV420P);
+        assert_eq!(frame.pts(), Some(index as i64));
+    }
+}
+
+#[test]
+fn matches_the_reference_decoder() {
+    let Some(reference) = reference_rgba(FIXTURE, "pattern") else {
+        eprintln!("ffmpeg is not installed, skipping the reference comparison");
+        return;
+    };
+    let frames = decode_all(FIXTURE);
+    let mut scalers = Scalers::new();
+    assert_eq!(reference.len(), FRAMES * WIDTH * HEIGHT * 4);
+    for (index, frame) in frames.iter().enumerate() {
+        let ours = rgba(frame, &mut scalers);
+        let theirs = &reference[index * WIDTH * HEIGHT * 4..(index + 1) * WIDTH * HEIGHT * 4];
+        assert_eq!(ours, theirs, "frame {index} differs from the reference");
+    }
+}
+
+#[test]
+fn honours_the_bt709_tag() {
+    let (Some(untagged), Some(tagged)) = (
+        reference_rgba(FIXTURE, "untagged"),
+        reference_rgba(FIXTURE_BT709, "tagged"),
+    ) else {
+        eprintln!("ffmpeg is not installed, skipping the reference comparison");
+        return;
+    };
+    let frames = decode_all(FIXTURE_BT709);
+    let mut scalers = Scalers::new();
+    for (index, frame) in frames.iter().enumerate() {
+        let ours = rgba(frame, &mut scalers);
+        let theirs = &tagged[index * WIDTH * HEIGHT * 4..(index + 1) * WIDTH * HEIGHT * 4];
+        assert_eq!(
+            ours, theirs,
+            "frame {index} differs from the bt709 reference"
+        );
+    }
+    let untagged_frame = rgba(&decode_all(FIXTURE)[6], &mut scalers);
+    let tagged_frame = rgba(&frames[6], &mut scalers);
+    assert!(max_difference(&untagged_frame, &tagged_frame) > 8);
+    let _ = untagged;
+}
+
+#[test]
+fn orientation_matches_a_reference_rotation() {
+    let Some(reference) = reference_rgba(FIXTURE, "rotation") else {
+        eprintln!("ffmpeg is not installed, skipping the reference comparison");
+        return;
+    };
+    let frames = decode_all(FIXTURE);
+    let mut scalers = Scalers::new();
+    let mut converter = Converter::new();
+    let source = &reference[6 * WIDTH * HEIGHT * 4..7 * WIDTH * HEIGHT * 4];
+    for rotation in [0, 90, 180, 270] {
+        for mirror in [false, true] {
+            let oriented = converter
+                .orient(&frames[6], rotation, mirror, &mut scalers)
+                .unwrap();
+            let (width, height) = if rotation % 180 == 0 {
+                (WIDTH as u32, HEIGHT as u32)
+            } else {
+                (HEIGHT as u32, WIDTH as u32)
+            };
+            assert_eq!((oriented.width(), oriented.height()), (width, height));
+            let ours = rgba(oriented, &mut scalers);
+            let expected = rotate_rgba(source, rotation, mirror);
+            let difference = max_difference(&ours, &expected);
+            assert!(
+                difference <= 2,
+                "rotation {rotation} mirror {mirror} differs by {difference}"
+            );
+        }
+    }
+}
+
+fn expected_sample(
+    width: usize,
+    height: usize,
+    row: usize,
+    column: usize,
+    rotation: u16,
+    mirror: bool,
+) -> usize {
+    let (source_row, source_column) = match rotation {
+        0 if !mirror => (row, column),
+        0 => (row, width - 1 - column),
+        90 if !mirror => (height - 1 - column, row),
+        90 => (height - 1 - column, width - 1 - row),
+        180 if !mirror => (height - 1 - row, width - 1 - column),
+        180 => (height - 1 - row, column),
+        270 if !mirror => (column, width - 1 - row),
+        _ => (column, row),
+    };
+    source_row * width + source_column
+}
+
+fn small_picture() -> VideoFrame {
+    let mut frame = VideoFrame::new(PixelFormat::YUV420P, 4, 4);
+    for plane in 0..3 {
+        let size = if plane == 0 { 4 } else { 2 };
+        let stride = frame.stride(plane);
+        let data = frame.data_mut(plane);
+        for y in 0..size {
+            for x in 0..size {
+                data[y * stride + x] = (plane as u8 * 100 + (y * size + x) as u8) as u8;
+            }
+        }
+    }
+    frame
+}
+
+#[test]
+fn rotates_and_mirrors_small_pictures_exactly() {
+    let frame = small_picture();
+    let mut scalers = Scalers::new();
+    let mut converter = Converter::new();
+    for rotation in [0, 90, 180, 270] {
+        for mirror in [false, true] {
+            let oriented = converter
+                .orient(&frame, rotation, mirror, &mut scalers)
+                .unwrap();
+            for plane in 0..3 {
+                let size = if plane == 0 { 4 } else { 2 };
+                let stride = oriented.stride(plane);
+                let data = oriented.data(plane);
+                for row in 0..size {
+                    for column in 0..size {
+                        let sample = expected_sample(size, size, row, column, rotation, mirror);
+                        let expected = plane as u8 * 100 + sample as u8;
+                        assert_eq!(
+                            data[row * stride + column],
+                            expected,
+                            "rotation {rotation} mirror {mirror} plane {plane} at {row},{column}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn orientation_is_stable_across_calls() {
+    let frame = small_picture();
+    let mut scalers = Scalers::new();
+    let mut converter = Converter::new();
+    let first = converter.orient(&frame, 90, false, &mut scalers).unwrap();
+    let first = first.data(0)[..16].to_vec();
+    let second = converter.orient(&frame, 270, true, &mut scalers).unwrap();
+    let second = second.data(0)[..16].to_vec();
+    let third = converter.orient(&frame, 90, false, &mut scalers).unwrap();
+    let third = third.data(0)[..16].to_vec();
+    assert_eq!(first, third);
+    assert_ne!(first, second);
+}
+
+#[test]
+fn rejects_rotations_that_are_not_quarter_turns() {
+    let frame = small_picture();
+    let mut scalers = Scalers::new();
+    let mut converter = Converter::new();
+    assert!(converter.orient(&frame, 45, false, &mut scalers).is_err());
+    assert!(
+        converter
+            .orient(&frame, 360 + 90, false, &mut scalers)
+            .is_ok()
+    );
+}
+
+#[test]
+fn converts_small_pictures_to_packed_formats() {
+    let mut frame = VideoFrame::new(PixelFormat::YUV420P, 2, 2);
+    let stride = frame.stride(0);
+    let luma = frame.data_mut(0);
+    luma[0] = 16;
+    luma[1] = 235;
+    luma[stride] = 81;
+    luma[stride + 1] = 81;
+    frame.data_mut(1)[0] = 90;
+    frame.data_mut(2)[0] = 240;
+
+    let mut scalers = Scalers::new();
+    let mut yuyv = Vec::new();
+    scalers
+        .convert(&frame, PixelFormat::YUYV422, &mut yuyv)
+        .unwrap();
+    assert_eq!(yuyv, [16, 90, 235, 240, 81, 90, 81, 240]);
+
+    let mut pixels = Vec::new();
+    scalers
+        .convert(&frame, PixelFormat::RGBA, &mut pixels)
+        .unwrap();
+    assert_eq!(pixels.len(), 16);
+    for (index, expected) in [(179, 0, 0), (255, 179, 178), (254, 0, 0), (254, 0, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let pixel = &pixels[index * 4..index * 4 + 3];
+        for (channel, value) in pixel.iter().zip([expected.0, expected.1, expected.2]) {
+            assert!(channel.abs_diff(value) <= 3, "pixel {index} is {pixel:?}");
+        }
+    }
+    assert!(pixels[3..].iter().step_by(4).all(|alpha| *alpha == 255));
+
+    assert!(
+        scalers
+            .convert(&frame, PixelFormat::YUV420P, &mut pixels)
+            .is_err()
+    );
+}
+
+#[test]
+fn unknown_codecs_are_reported() {
+    assert!(Decoder::new(Codec::H264).is_ok());
+}

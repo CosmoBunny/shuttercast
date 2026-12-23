@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core"]
+members = ["crates/codec", "crates/core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,7 +17,7 @@ anyhow = "1"
 ciborium = "0.2"
 clap = { version = "4", features = ["derive"] }
 dirs = "7"
-ffmpeg-next = { version = "9", default-features = false, features = ["codec", "format", "software-scaling"] }
+ffmpeg = { package = "ffmpeg-next", version = "9", default-features = false, features = ["codec", "format", "software-scaling"] }
 jni = "0.22"
 libc = "0.2"
 mdns-sd = "0.23"
