@@ -12,8 +12,10 @@ Windows and macOS.
 - [x] Virtual camera abstraction and the Linux backend
 - [x] Desktop application with live preview, device list and settings
 - [x] Synthetic phone sender and end-to-end tests
-- [ ] Windows and macOS virtual camera backends
-- [ ] Android application: camera service, hardware encoder, Slint UI
+- [x] Windows and macOS virtual camera backends, type-checked only
+- [x] Android application: camera service, hardware encoder, Slint UI,
+      compiled for arm64 but not yet run on a phone
+- [ ] Run the phone app and the Windows and macOS cameras on real hardware
 
 ## 0.2
 

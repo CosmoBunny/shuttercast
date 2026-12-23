@@ -15,7 +15,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.SessionConfiguration
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.display.DisplayManager
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -257,7 +258,7 @@ class CameraService : Service() {
         val executor = Executor { task -> handler.post(task) }
         val configuration = SessionConfiguration(
             SessionConfiguration.SESSION_REGULAR,
-            listOf(surface),
+            listOf(OutputConfiguration(surface)),
             executor,
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(captureSession: CameraCaptureSession) {
@@ -402,7 +403,7 @@ class CameraService : Service() {
         val closingEncoder = encoder
         val closingSurface = surface
         val release = Runnable {
-            runCatching { closingSession?.stopRepeatingRequest() }
+            runCatching { closingSession?.stopRepeating() }
             runCatching { closingSession?.close() }
             runCatching { closingCamera?.close() }
             runCatching { closingEncoder?.stop() }
