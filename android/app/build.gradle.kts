@@ -87,12 +87,12 @@ val cargoBuild by tasks.registering {
 val copyNativeLibraries by tasks.registering {
     dependsOn(cargoBuild)
     val output = layout.buildDirectory.dir("rust")
-    val destination = layout.projectDirectory.dir("src/main/jniLibs")
+    val destination = layout.projectDirectory.dir("src/main/jniLibs").asFile
     outputs.dir(destination)
     doLast {
         rustTargets.forEach { (abi, target) ->
             val library = output.get().asFile.resolve("$target/release/libshuttercast_android.so")
-            val abiDirectory = destination.get().asFile.resolve(abi)
+            val abiDirectory = destination.resolve(abi)
             abiDirectory.mkdirs()
             library.copyTo(abiDirectory.resolve(library.name), overwrite = true)
         }
