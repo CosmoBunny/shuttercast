@@ -30,6 +30,7 @@ const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
 const FEEDBACK_INTERVAL: Duration = Duration::from_millis(500);
 const PROBE_EVERY_TICKS: u32 = 2;
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(130);
 
 pub trait TrustStore: Send + Sync {
     fn pinned_fingerprint(&self, device_id: &str) -> Option<[u8; 32]>;
@@ -203,7 +204,7 @@ impl Receiver {
             protocol: PROTOCOL_VERSION,
         };
         control::write_message(&mut writer, &Message::PairRequest(request)).await?;
-        match read_message(&mut records, &mut reader, timeout).await? {
+        match read_message(&mut records, &mut reader, APPROVAL_TIMEOUT).await? {
             Message::PairResult(result) if result.approved => {}
             Message::PairResult(result) => {
                 return Err(Error::PairingRejected(

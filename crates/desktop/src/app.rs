@@ -42,6 +42,7 @@ pub struct App {
     accept_new: bool,
     auto_connect: AtomicBool,
     auto_connect_tried: AtomicBool,
+    connecting: AtomicBool,
     last_address: Mutex<String>,
     browser: Mutex<Option<Browser>>,
     devices: Mutex<Vec<DeviceItem>>,
@@ -82,6 +83,7 @@ pub fn run(options: &Options) -> Result<()> {
         accept_new: options.accept_new,
         auto_connect: AtomicBool::new(config.auto_connect),
         auto_connect_tried: AtomicBool::new(false),
+        connecting: AtomicBool::new(false),
         last_address: Mutex::new(config.last_address.clone()),
         browser: Mutex::new(Browser::start().ok()),
         devices: Mutex::new(Vec::new()),
@@ -373,13 +375,22 @@ impl App {
             ui.set_status("Connecting…".into());
         });
         self.log(format!("Connecting to {addr}"));
+        self.connecting.store(true, Ordering::Relaxed);
         let app = self.clone();
         self.handle.spawn(async move {
+            let waiting = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                if waiting.connecting.load(Ordering::Relaxed) {
+                    waiting.status("Waiting for the phone to approve this computer…");
+                }
+            });
             if let Err(err) = app.establish(addr).await {
                 tracing::warn!(%err, "cannot start the stream");
                 app.status(format!("{err}"));
                 app.log(format!("Connection failed: {err}"));
             }
+            app.connecting.store(false, Ordering::Relaxed);
             app.set(|ui| {
                 ui.set_connecting(false);
                 ui.set_pairing_visible(false);

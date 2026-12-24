@@ -86,7 +86,9 @@ small Java helper for its Android backend.
 
 1. Start Shuttercast on the phone and press Start. It shows a six digit code.
 2. Start Shuttercast on the computer. The phone appears in the list.
-3. Click it and confirm the code. The camera starts streaming.
+3. Click it and confirm the code. The first time a computer connects, the
+   phone asks whether to allow it; allow it there too. The camera starts
+   streaming.
 
 For USB, enable USB debugging on the phone and plug it in. The phone appears
 as a USB device when `adb` is on the PATH.
