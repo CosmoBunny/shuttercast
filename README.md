@@ -13,6 +13,21 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 > cameras are written but have not been run on real hardware yet. See the
 > [roadmap](docs/ROADMAP.md).
 
+## Download
+
+The first build is on the [releases page](https://github.com/shubhu121/shuttercast/releases/tag/v0.1.0).
+
+| Platform | File |
+| --- | --- |
+| Android, arm64 | [shuttercast-android-arm64.apk](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-android-arm64.apk) |
+| Windows x64 | [shuttercast-windows-x86_64.zip](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-windows-x86_64.zip) |
+| macOS, Apple silicon | [shuttercast-macos-arm64.dmg](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-macos-arm64.dmg) |
+| Linux x64 | [shuttercast-linux-x86_64.tar.gz](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-linux-x86_64.tar.gz) |
+
+The Windows zip holds `shuttercast.exe` together with the FFmpeg DLLs it
+needs. The macOS app is not signed, so the first launch takes a right-click
+and Open. The Linux binary needs the FFmpeg shared libraries installed.
+
 ## What works today
 
 | Piece | State | How it was checked |
