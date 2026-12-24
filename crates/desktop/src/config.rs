@@ -25,6 +25,8 @@ pub struct Config {
     pub transport: String,
     pub vcam: String,
     pub mirror: bool,
+    pub auto_connect: bool,
+    pub last_address: String,
 }
 
 impl Default for Config {
@@ -39,6 +41,8 @@ impl Default for Config {
             transport: "udp".into(),
             vcam: "auto".into(),
             mirror: false,
+            auto_connect: true,
+            last_address: String::new(),
         }
     }
 }
@@ -128,19 +132,53 @@ pub fn decode_hex(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedDevice {
+    pub id: String,
+    pub name: String,
+    pub fingerprint: [u8; 32],
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Fingerprint(String),
+    Device { name: String, fingerprint: String },
+}
+
+#[derive(Serialize)]
+struct StoredDevice<'a> {
+    name: &'a str,
+    fingerprint: String,
+}
+
 pub struct FileTrustStore {
     path: PathBuf,
-    entries: Mutex<HashMap<String, [u8; 32]>>,
+    entries: Mutex<HashMap<String, TrustedDevice>>,
 }
 
 impl FileTrustStore {
     pub fn load(path: PathBuf) -> Self {
         let entries = fs::read_to_string(&path)
             .ok()
-            .and_then(|text| toml::from_str::<HashMap<String, String>>(&text).ok())
+            .and_then(|text| toml::from_str::<HashMap<String, Stored>>(&text).ok())
             .map(|map| {
                 map.into_iter()
-                    .filter_map(|(id, hex)| decode_hex(&hex).map(|fingerprint| (id, fingerprint)))
+                    .filter_map(|(id, stored)| {
+                        let (name, hex) = match stored {
+                            Stored::Fingerprint(hex) => (id.clone(), hex),
+                            Stored::Device { name, fingerprint } => (name, fingerprint),
+                        };
+                        let fingerprint = decode_hex(&hex)?;
+                        Some((
+                            id.clone(),
+                            TrustedDevice {
+                                id,
+                                name,
+                                fingerprint,
+                            },
+                        ))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -150,10 +188,31 @@ impl FileTrustStore {
         }
     }
 
-    fn save(&self, entries: &HashMap<String, [u8; 32]>) {
-        let map: HashMap<&str, String> = entries
+    pub fn paired(&self) -> Vec<TrustedDevice> {
+        let mut devices: Vec<_> = self.entries.lock().unwrap().values().cloned().collect();
+        devices.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        devices
+    }
+
+    pub fn forget(&self, device_id: &str) {
+        let mut entries = self.entries.lock().unwrap();
+        if entries.remove(device_id).is_some() {
+            self.save(&entries);
+        }
+    }
+
+    fn save(&self, entries: &HashMap<String, TrustedDevice>) {
+        let map: HashMap<&str, StoredDevice> = entries
             .iter()
-            .map(|(id, fingerprint)| (id.as_str(), encode_hex(fingerprint)))
+            .map(|(id, device)| {
+                (
+                    id.as_str(),
+                    StoredDevice {
+                        name: &device.name,
+                        fingerprint: encode_hex(&device.fingerprint),
+                    },
+                )
+            })
             .collect();
         match toml::to_string(&map) {
             Ok(text) => {
@@ -168,12 +227,27 @@ impl FileTrustStore {
 
 impl TrustStore for FileTrustStore {
     fn pinned_fingerprint(&self, device_id: &str) -> Option<[u8; 32]> {
-        self.entries.lock().unwrap().get(device_id).copied()
+        self.entries
+            .lock()
+            .unwrap()
+            .get(device_id)
+            .map(|device| device.fingerprint)
     }
 
     fn pin(&self, device_id: &str, fingerprint: [u8; 32]) {
+        self.pin_with_name(device_id, device_id, fingerprint);
+    }
+
+    fn pin_with_name(&self, device_id: &str, name: &str, fingerprint: [u8; 32]) {
         let mut entries = self.entries.lock().unwrap();
-        entries.insert(device_id.to_string(), fingerprint);
+        entries.insert(
+            device_id.to_string(),
+            TrustedDevice {
+                id: device_id.to_string(),
+                name: name.to_string(),
+                fingerprint,
+            },
+        );
         self.save(&entries);
     }
 }
@@ -250,17 +324,34 @@ mod tests {
     }
 
     #[test]
-    fn the_trust_store_persists_pins() {
+    fn the_trust_store_persists_names_and_pins() {
         let dir = std::env::temp_dir().join(format!("shuttercast-trust-{}", random_id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("trusted.toml");
         let store = FileTrustStore::load(path.clone());
         assert_eq!(store.pinned_fingerprint("device"), None);
         let fingerprint = [9u8; 32];
-        store.pin("device", fingerprint);
+        store.pin_with_name("device", "Pixel 9", fingerprint);
         assert_eq!(store.pinned_fingerprint("device"), Some(fingerprint));
-        let reloaded = FileTrustStore::load(path);
+        let reloaded = FileTrustStore::load(path.clone());
+        let paired = reloaded.paired();
+        assert_eq!(paired.len(), 1);
+        assert_eq!(paired[0].name, "Pixel 9");
         assert_eq!(reloaded.pinned_fingerprint("device"), Some(fingerprint));
+        reloaded.forget("device");
+        assert!(FileTrustStore::load(path).paired().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_trust_files_without_names_still_load() {
+        let dir = std::env::temp_dir().join(format!("shuttercast-trust-{}", random_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trusted.toml");
+        fs::write(&path, format!("device = \"{}\"\n", encode_hex(&[3u8; 32]))).unwrap();
+        let store = FileTrustStore::load(path);
+        assert_eq!(store.pinned_fingerprint("device"), Some([3u8; 32]));
+        assert_eq!(store.paired()[0].name, "device");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -277,6 +368,8 @@ mod tests {
         config.width = 640;
         config.height = 360;
         config.mirror = true;
+        config.auto_connect = false;
+        config.last_address = "192.168.1.20:4747".into();
         store.save(&config).unwrap();
         assert_eq!(store.config(), config);
         let _ = fs::remove_dir_all(&dir);

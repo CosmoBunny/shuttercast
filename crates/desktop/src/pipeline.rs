@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -144,35 +144,38 @@ impl PipelineHandle {
     }
 }
 
-pub fn spawn(
-    frames: tokio::sync::mpsc::Receiver<Frame>,
-    codec: Codec,
-    sinks: Vec<Box<dyn FrameSink>>,
-    preview: Option<PreviewSlot>,
-    mirror: Arc<AtomicBool>,
-    decode_time: DecodeTimeReporter,
-    commands: Commands,
-) -> PipelineHandle {
+pub struct PipelineInput {
+    pub frames: tokio::sync::mpsc::Receiver<Frame>,
+    pub codec: Codec,
+    pub sinks: Vec<Box<dyn FrameSink>>,
+    pub preview: Option<PreviewSlot>,
+    pub mirror: Arc<AtomicBool>,
+    pub rotation: Arc<AtomicU8>,
+    pub decode_time: DecodeTimeReporter,
+    pub commands: Commands,
+}
+
+pub fn spawn(input: PipelineInput) -> PipelineHandle {
     let thread = thread::Builder::new()
         .name("shuttercast-decoder".into())
-        .spawn(move || {
-            run(frames, codec, sinks, preview, mirror, decode_time, commands);
-        })
+        .spawn(move || run(input))
         .expect("the decoder thread can be created");
     PipelineHandle {
         thread: Some(thread),
     }
 }
 
-fn run(
-    mut frames: tokio::sync::mpsc::Receiver<Frame>,
-    codec: Codec,
-    mut sinks: Vec<Box<dyn FrameSink>>,
-    preview: Option<PreviewSlot>,
-    mirror: Arc<AtomicBool>,
-    decode_time: DecodeTimeReporter,
-    commands: Commands,
-) {
+fn run(input: PipelineInput) {
+    let PipelineInput {
+        mut frames,
+        codec,
+        mut sinks,
+        preview,
+        mirror,
+        rotation,
+        decode_time,
+        commands,
+    } = input;
     let mut decoder = match Decoder::new(codec) {
         Ok(decoder) => decoder,
         Err(err) => {
@@ -195,15 +198,17 @@ fn run(
             }
         };
         let mirrored = frame.is_mirror() ^ mirror.load(Ordering::Relaxed);
+        let quarter_turns =
+            (frame.rotation() / 90 + u16::from(rotation.load(Ordering::Relaxed))) % 4;
         for picture in &pictures {
-            let oriented = match converter.orient(picture, frame.rotation(), mirrored, &mut scalers)
-            {
-                Ok(oriented) => oriented,
-                Err(err) => {
-                    tracing::warn!(%err, "cannot orient a frame");
-                    continue;
-                }
-            };
+            let oriented =
+                match converter.orient(picture, quarter_turns * 90, mirrored, &mut scalers) {
+                    Ok(oriented) => oriented,
+                    Err(err) => {
+                        tracing::warn!(%err, "cannot orient a frame");
+                        continue;
+                    }
+                };
             let format = Format::new(oriented.width(), oriented.height());
             if !sinks.is_empty() {
                 match scalers.convert(oriented, PixelFormat::YUYV422, &mut yuyv) {

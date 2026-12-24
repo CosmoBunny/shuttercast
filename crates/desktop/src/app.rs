@@ -1,7 +1,8 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use shuttercast_codec::Codec;
@@ -16,7 +17,10 @@ use tokio::sync::oneshot;
 use crate::config::{BITRATES, Config, FRAME_RATES, RESOLUTIONS, Store};
 use crate::pipeline::{self, PipelineHandle, PreviewSlot};
 use crate::usb;
-use crate::{AppWindow, DeviceItem, Options};
+use crate::{AppWindow, DeviceItem, Options, PairedItem};
+
+const HISTORY: usize = 60;
+const LOG_LINES: usize = 3;
 
 struct Session {
     receiver: Receiver,
@@ -34,9 +38,18 @@ pub struct App {
     pairing: Mutex<Option<oneshot::Sender<PairingDecision>>>,
     preview: PreviewSlot,
     mirror: Arc<AtomicBool>,
+    rotation: Arc<AtomicU8>,
     accept_new: bool,
+    auto_connect: AtomicBool,
+    auto_connect_tried: AtomicBool,
+    last_address: Mutex<String>,
     browser: Mutex<Option<Browser>>,
     devices: Mutex<Vec<DeviceItem>>,
+    history: Mutex<Vec<f32>>,
+    events: Mutex<VecDeque<String>>,
+    diagnostics: Mutex<String>,
+    forget: Mutex<Option<String>>,
+    last_zoom: Mutex<Instant>,
 }
 
 pub fn codec_of(codec: VideoCodec) -> Codec {
@@ -65,20 +78,34 @@ pub fn run(options: &Options) -> Result<()> {
         pairing: Mutex::new(None),
         preview: PreviewSlot::default(),
         mirror: Arc::new(AtomicBool::new(config.mirror)),
+        rotation: Arc::new(AtomicU8::new(0)),
         accept_new: options.accept_new,
+        auto_connect: AtomicBool::new(config.auto_connect),
+        auto_connect_tried: AtomicBool::new(false),
+        last_address: Mutex::new(config.last_address.clone()),
         browser: Mutex::new(Browser::start().ok()),
         devices: Mutex::new(Vec::new()),
+        history: Mutex::new(Vec::new()),
+        events: Mutex::new(VecDeque::new()),
+        diagnostics: Mutex::new(String::new()),
+        forget: Mutex::new(None),
+        last_zoom: Mutex::new(Instant::now() - Duration::from_secs(1)),
     });
 
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_selected_resolution(config.resolution_index());
     ui.set_selected_fps(config.fps_index());
     ui.set_selected_bitrate(config.bitrate_index());
     ui.set_mirror(config.mirror);
+    ui.set_auto_connect(config.auto_connect);
+    ui.set_can_reconnect(!config.last_address.is_empty());
     let (_, label) = pipeline::sinks(&config.vcam, None);
     ui.set_vcam_name(label.into());
     if let Some(hint) = shuttercast_vcam::hint() {
         ui.set_hint(hint.into());
     }
+    app.refresh_paired();
+    app.log(format!("Shuttercast {} started", env!("CARGO_PKG_VERSION")));
 
     ui.on_connect_requested({
         let app = app.clone();
@@ -89,6 +116,16 @@ pub fn run(options: &Options) -> Result<()> {
         move || {
             app.teardown();
             app.status("Disconnected");
+            app.log("Stopped the stream");
+        }
+    });
+    ui.on_reconnect_requested({
+        let app = app.clone();
+        move || {
+            let address = app.last_address.lock().unwrap().clone();
+            if !address.is_empty() {
+                app.connect(address);
+            }
         }
     });
     ui.on_pairing_accepted({
@@ -126,6 +163,50 @@ pub fn run(options: &Options) -> Result<()> {
     ui.on_torch_changed({
         let app = app.clone();
         move |on| app.torch_changed(on)
+    });
+    ui.on_mirror_changed({
+        let app = app.clone();
+        move |on| app.mirror_changed(on)
+    });
+    ui.on_rotate_requested({
+        let app = app.clone();
+        move || app.rotate()
+    });
+    ui.on_zoom_changed({
+        let app = app.clone();
+        move |value| app.zoom_changed(value)
+    });
+    ui.on_fullscreen_toggled({
+        let app = app.clone();
+        move |on| app.set(move |ui| ui.set_fullscreen(on))
+    });
+    ui.on_forget_requested({
+        let app = app.clone();
+        move |id| app.forget_requested(id.to_string())
+    });
+    ui.on_forget_confirmed({
+        let app = app.clone();
+        move || app.forget_confirmed()
+    });
+    ui.on_forget_cancelled({
+        let app = app.clone();
+        move || app.set(|ui| ui.set_forget_visible(false))
+    });
+    ui.on_auto_connect_changed({
+        let app = app.clone();
+        move |on| app.auto_connect_changed(on)
+    });
+    ui.on_copy_diagnostics({
+        let app = app.clone();
+        move || app.copy_diagnostics()
+    });
+    ui.on_about_requested({
+        let app = app.clone();
+        move || app.set(|ui| ui.set_about_visible(true))
+    });
+    ui.on_about_closed({
+        let app = app.clone();
+        move || app.set(|ui| ui.set_about_visible(false))
     });
 
     runtime.spawn({
@@ -174,12 +255,57 @@ pub fn run(options: &Options) -> Result<()> {
 }
 
 impl App {
-    fn status(&self, text: impl Into<SharedString>) {
-        let text = text.into();
-        let _ = self.ui.upgrade_in_event_loop(move |ui| ui.set_status(text));
+    fn set(&self, apply: impl FnOnce(&AppWindow) + Send + 'static) {
+        let weak = self.ui.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                apply(&ui);
+            }
+        });
     }
 
-    async fn refresh_devices(&self) {
+    fn status(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.set(move |ui| ui.set_status(text));
+    }
+
+    fn log(&self, message: impl Into<String>) {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() % 86_400)
+            .unwrap_or_default();
+        let line = format!(
+            "{:02}:{:02}:{:02}  {}",
+            seconds / 3600,
+            seconds % 3600 / 60,
+            seconds % 60,
+            message.into()
+        );
+        let mut events = self.events.lock().unwrap();
+        events.push_back(line);
+        while events.len() > LOG_LINES {
+            events.pop_front();
+        }
+        let lines: Vec<SharedString> = events.iter().map(SharedString::from).collect();
+        drop(events);
+        self.set(move |ui| ui.set_events(ModelRc::new(VecModel::from(lines))));
+    }
+
+    fn refresh_paired(&self) {
+        let items: Vec<PairedItem> = self
+            .store
+            .trust
+            .paired()
+            .into_iter()
+            .map(|device| PairedItem {
+                id: device.id.into(),
+                name: device.name.into(),
+            })
+            .collect();
+        self.set(move |ui| ui.set_paired(ModelRc::new(VecModel::from(items))));
+    }
+
+    async fn refresh_devices(self: &Arc<Self>) {
         let wifi = self
             .browser
             .lock()
@@ -212,14 +338,26 @@ impl App {
             code: String::new().into(),
             kind: "usb".into(),
         }));
-        let mut current = self.devices.lock().unwrap();
-        if *current == items {
-            return;
+        {
+            let mut current = self.devices.lock().unwrap();
+            if *current == items {
+                return;
+            }
+            *current = items.clone();
         }
-        *current = items.clone();
-        let _ = self
-            .ui
-            .upgrade_in_event_loop(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
+        let addresses: Vec<String> = items.iter().map(|item| item.address.to_string()).collect();
+        self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
+
+        let idle = self.session.lock().unwrap().is_none();
+        if idle
+            && self.auto_connect.load(Ordering::Relaxed)
+            && !self.auto_connect_tried.swap(true, Ordering::Relaxed)
+        {
+            let last = self.last_address.lock().unwrap().clone();
+            if !last.is_empty() && addresses.contains(&last) {
+                self.connect(last);
+            }
+        }
     }
 
     fn connect(self: &Arc<Self>, address: String) {
@@ -230,17 +368,19 @@ impl App {
         if self.session.lock().unwrap().is_some() {
             return;
         }
-        let _ = self.ui.upgrade_in_event_loop(|ui| {
+        self.set(|ui| {
             ui.set_connecting(true);
             ui.set_status("Connecting…".into());
         });
+        self.log(format!("Connecting to {addr}"));
         let app = self.clone();
         self.handle.spawn(async move {
             if let Err(err) = app.establish(addr).await {
                 tracing::warn!(%err, "cannot start the stream");
                 app.status(format!("{err}"));
+                app.log(format!("Connection failed: {err}"));
             }
-            let _ = app.ui.upgrade_in_event_loop(|ui| {
+            app.set(|ui| {
                 ui.set_connecting(false);
                 ui.set_pairing_visible(false);
             });
@@ -285,6 +425,7 @@ impl App {
         .await;
         *self.pairing.lock().unwrap() = None;
         let mut receiver = connected?;
+        self.refresh_paired();
 
         let hello = receiver.hello().clone();
         let frames = receiver
@@ -294,15 +435,16 @@ impl App {
             .take_events()
             .expect("the receiver has an event queue");
         let (sinks, label) = pipeline::sinks(&config.vcam, None);
-        let pipeline = pipeline::spawn(
+        let pipeline = pipeline::spawn(pipeline::PipelineInput {
             frames,
-            codec_of(config.video().codec),
+            codec: codec_of(config.video().codec),
             sinks,
-            Some(self.preview.clone()),
-            self.mirror.clone(),
-            receiver.decode_time_reporter(),
-            receiver.commands(),
-        );
+            preview: Some(self.preview.clone()),
+            mirror: self.mirror.clone(),
+            rotation: self.rotation.clone(),
+            decode_time: receiver.decode_time_reporter(),
+            commands: receiver.commands(),
+        });
 
         let names: Vec<SharedString> = hello
             .cameras
@@ -314,18 +456,35 @@ impl App {
             Transport::Udp => "Wi-Fi",
             Transport::Tcp => "USB",
         });
-        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+        let summary = format!(
+            "{}×{} at {} fps, {} kbps",
+            config.width, config.height, config.fps, config.bitrate_kbps
+        );
+        self.set(move |ui| {
             ui.set_streaming(true);
             ui.set_connecting(false);
             ui.set_pairing_visible(false);
+            ui.set_can_reconnect(true);
             ui.set_device_name(name);
             ui.set_transport_label(transport);
             ui.set_status("Streaming".into());
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
             ui.set_selected_camera(0);
             ui.set_torch(false);
+            ui.set_zoom(1.0);
             ui.set_vcam_name(label.into());
         });
+        self.log(format!("Streaming from {} ({summary})", hello.device_name));
+
+        {
+            let mut last = self.last_address.lock().unwrap();
+            if *last != addr.to_string() {
+                *last = addr.to_string();
+                let mut config = self.config.lock().unwrap();
+                config.last_address = last.clone();
+                let _ = self.store.save(&config);
+            }
+        }
 
         let cameras = hello
             .cameras
@@ -338,6 +497,7 @@ impl App {
             address: addr.to_string(),
             cameras,
         });
+        self.history.lock().unwrap().clear();
 
         let app = self.clone();
         self.handle.spawn(async move {
@@ -345,13 +505,16 @@ impl App {
                 match event {
                     ReceiverEvent::Disconnected(reason) => {
                         app.status(format!("Disconnected: {reason}"));
+                        app.log(format!("Disconnected: {reason}"));
                         break;
                     }
                     ReceiverEvent::StreamStopped(reason) => {
-                        app.status(format!("Stream stopped: {reason}"))
+                        app.status(format!("Stream stopped: {reason}"));
+                        app.log(format!("Stream stopped: {reason}"));
                     }
                     ReceiverEvent::Error { code, message } => {
-                        app.status(format!("{code}: {message}"))
+                        app.status(format!("{code}: {message}"));
+                        app.log(format!("The phone reported {code}: {message}"));
                     }
                     ReceiverEvent::CameraState(state) => {
                         let _ = app
@@ -374,14 +537,14 @@ impl App {
                 frames = stats.frames_delivered,
                 dropped = stats.frames_dropped,
                 lost_packets = stats.packets_lost,
-                fps = stats.fps,
                 "the session ended"
             );
             session.receiver.close();
             session.pipeline.join();
         }
-        let _ = self.ui.upgrade_in_event_loop(|ui| {
+        self.set(|ui| {
             ui.set_streaming(false);
+            ui.set_fullscreen(false);
             ui.set_camera_names(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
         });
     }
@@ -390,9 +553,7 @@ impl App {
         if let Some(sender) = self.pairing.lock().unwrap().take() {
             let _ = sender.send(decision);
         }
-        let _ = self
-            .ui
-            .upgrade_in_event_loop(|ui| ui.set_pairing_visible(false));
+        self.set(|ui| ui.set_pairing_visible(false));
     }
 
     fn frame_tick(&self) {
@@ -420,7 +581,8 @@ impl App {
             return;
         };
         let stats = session.receiver.stats();
-        ui.set_latency(format!("{:.0} ms", f64::from(stats.latency_us) / 1000.0).into());
+        let latency = f64::from(stats.latency_us) / 1000.0;
+        ui.set_latency(format!("{latency:.0} ms").into());
         ui.set_fps(format!("{}", stats.fps).into());
         ui.set_bitrate(format!("{:.1} Mbps", f64::from(stats.bitrate_kbps) / 1000.0).into());
         let total = stats.packets_received + stats.packets_lost;
@@ -430,6 +592,38 @@ impl App {
             stats.packets_lost as f64 * 100.0 / total as f64
         };
         ui.set_loss(format!("{loss:.1} %").into());
+        let details = format!(
+            "Round trip {:.1} ms · jitter {:.1} ms · {} frames dropped · {} keyframes requested · decode {:.1} ms",
+            f64::from(stats.rtt_us) / 1000.0,
+            f64::from(stats.jitter_us) / 1000.0,
+            stats.frames_dropped,
+            stats.keyframes_requested,
+            f64::from(stats.decode_us) / 1000.0
+        );
+        ui.set_details(details.clone().into());
+
+        let mut history = self.history.lock().unwrap();
+        history.push(latency as f32);
+        if history.len() > HISTORY {
+            history.remove(0);
+        }
+        let samples = history.clone();
+        drop(history);
+        ui.set_latency_history(ModelRc::new(VecModel::from(samples)));
+
+        let config = self.config.lock().unwrap().clone();
+        *self.diagnostics.lock().unwrap() = format!(
+            "Shuttercast {}\nDevice: {} via {}\nStream: {}×{} at {} fps, H.264, {} kbps\n{}\nVirtual camera: {}\n",
+            env!("CARGO_PKG_VERSION"),
+            ui.get_device_name(),
+            ui.get_transport_label(),
+            config.width,
+            config.height,
+            config.fps,
+            config.bitrate_kbps,
+            details,
+            ui.get_vcam_name()
+        );
     }
 
     fn settings_changed(self: &Arc<Self>) {
@@ -449,16 +643,13 @@ impl App {
             .get(ui.get_selected_bitrate().max(0) as usize)
             .copied()
             .unwrap_or(4000);
-        let mirror = ui.get_mirror();
         let stream_changed = (config.width, config.height, config.fps, config.bitrate_kbps)
             != (width, height, fps, bitrate);
         config.width = width;
         config.height = height;
         config.fps = fps;
         config.bitrate_kbps = bitrate;
-        config.mirror = mirror;
         let _ = self.store.save(&config);
-        self.mirror.store(mirror, Ordering::Relaxed);
         drop(config);
         if stream_changed {
             let address = self
@@ -468,6 +659,9 @@ impl App {
                 .as_ref()
                 .map(|session| session.address.clone());
             if let Some(address) = address {
+                self.log(format!(
+                    "Restarting the stream at {width}×{height}, {fps} fps"
+                ));
                 self.teardown();
                 self.connect(address);
             }
@@ -475,11 +669,16 @@ impl App {
     }
 
     fn camera_changed(&self, index: i32) {
+        let index = index.max(0);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_selected_camera(index);
+        }
         let session = self.session.lock().unwrap();
         if let Some(session) = session.as_ref()
-            && let Some(id) = session.cameras.get(index.max(0) as usize)
+            && let Some(id) = session.cameras.get(index as usize)
         {
             let _ = session.receiver.set_camera(id.clone());
+            self.log(format!("Switched to camera {id}"));
         }
     }
 
@@ -487,6 +686,78 @@ impl App {
         let session = self.session.lock().unwrap();
         if let Some(session) = session.as_ref() {
             let _ = session.receiver.set_torch(on);
+        }
+    }
+
+    fn mirror_changed(&self, on: bool) {
+        self.mirror.store(on, Ordering::Relaxed);
+        let mut config = self.config.lock().unwrap();
+        config.mirror = on;
+        let _ = self.store.save(&config);
+    }
+
+    fn rotate(&self) {
+        let next = (self.rotation.load(Ordering::Relaxed) + 1) % 4;
+        self.rotation.store(next, Ordering::Relaxed);
+        self.set(move |ui| ui.set_rotation(i32::from(next)));
+        self.log(format!("Rotated the picture by {}°", u16::from(next) * 90));
+    }
+
+    fn zoom_changed(&self, value: f32) {
+        let mut last = self.last_zoom.lock().unwrap();
+        if last.elapsed() < Duration::from_millis(100) {
+            return;
+        }
+        *last = Instant::now();
+        drop(last);
+        let session = self.session.lock().unwrap();
+        if let Some(session) = session.as_ref() {
+            let _ = session.receiver.set_zoom(value);
+        }
+    }
+
+    fn forget_requested(&self, id: String) {
+        let name = self
+            .store
+            .trust
+            .paired()
+            .into_iter()
+            .find(|device| device.id == id)
+            .map(|device| device.name)
+            .unwrap_or_else(|| id.clone());
+        *self.forget.lock().unwrap() = Some(id);
+        self.set(move |ui| {
+            ui.set_forget_name(name.into());
+            ui.set_forget_visible(true);
+        });
+    }
+
+    fn forget_confirmed(&self) {
+        if let Some(id) = self.forget.lock().unwrap().take() {
+            self.store.trust.forget(&id);
+            self.log(format!("Forgot the phone {id}"));
+        }
+        self.set(|ui| ui.set_forget_visible(false));
+        self.refresh_paired();
+    }
+
+    fn auto_connect_changed(&self, on: bool) {
+        self.auto_connect.store(on, Ordering::Relaxed);
+        let mut config = self.config.lock().unwrap();
+        config.auto_connect = on;
+        let _ = self.store.save(&config);
+    }
+
+    fn copy_diagnostics(&self) {
+        let mut text = self.diagnostics.lock().unwrap().clone();
+        text.push_str("Recent events:\n");
+        for line in self.events.lock().unwrap().iter() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
+            Ok(()) => self.log("Diagnostics copied to the clipboard"),
+            Err(err) => self.log(format!("Cannot copy diagnostics: {err}")),
         }
     }
 }

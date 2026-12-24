@@ -171,15 +171,16 @@ async fn run_headless(options: &Options, store: &Store, config: &Config) -> Resu
     let mut events = receiver
         .take_events()
         .expect("the receiver has an event queue");
-    let handle = pipeline::spawn(
+    let handle = pipeline::spawn(pipeline::PipelineInput {
         frames,
-        app::codec_of(config.video().codec),
+        codec: app::codec_of(config.video().codec),
         sinks,
-        None,
-        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(config.mirror)),
-        receiver.decode_time_reporter(),
-        receiver.commands(),
-    );
+        preview: None,
+        mirror: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(config.mirror)),
+        rotation: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
+        decode_time: receiver.decode_time_reporter(),
+        commands: receiver.commands(),
+    });
     tracing::info!("streaming, press Ctrl-C to stop");
 
     let deadline = tokio::time::Instant::now()

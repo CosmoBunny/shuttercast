@@ -34,6 +34,10 @@ const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 pub trait TrustStore: Send + Sync {
     fn pinned_fingerprint(&self, device_id: &str) -> Option<[u8; 32]>;
     fn pin(&self, device_id: &str, fingerprint: [u8; 32]);
+
+    fn pin_with_name(&self, device_id: &str, _name: &str, fingerprint: [u8; 32]) {
+        self.pin(device_id, fingerprint);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -187,7 +191,9 @@ impl Receiver {
                         "the code was not confirmed on the computer".into(),
                     ));
                 }
-                config.trust.pin(&hello.device_id, fingerprint);
+                config
+                    .trust
+                    .pin_with_name(&hello.device_id, &hello.device_name, fingerprint);
             }
         }
 

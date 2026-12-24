@@ -91,6 +91,12 @@ small Java helper for its Android backend.
 For USB, enable USB debugging on the phone and plug it in. The phone appears
 as a USB device when `adb` is on the PATH.
 
+While the camera streams, the toolbar under the preview switches camera,
+torch, mirror, rotation and zoom. The Details button adds a latency history,
+and Fullscreen hides everything but the picture (`Esc` leaves it). Paired
+phones are listed in the sidebar, where they can be forgotten, and Copy
+diagnostics puts the stream statistics and the recent events on the clipboard.
+
 The desktop app also runs without a window:
 
 ```sh

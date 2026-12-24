@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+arboard = "3"
 clap.workspace = true
 dirs.workspace = true
 ring.workspace = true

@@ -25,7 +25,7 @@ pub fn fill(frame: &mut frame::Video, index: u64) {
         for y in 0..plane_height {
             let row = &mut data[y * stride..y * stride + plane_width];
             for (x, value) in row.iter_mut().enumerate() {
-                let bar = BARS[(x * 2 * 8 / plane_width.max(1)).min(7)];
+                let bar = BARS[(x * 8 / plane_width.max(1)).min(7)];
                 *value = match plane {
                     0 => bar.0,
                     1 => bar.1,
