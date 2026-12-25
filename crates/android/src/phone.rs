@@ -201,6 +201,8 @@ fn decide(decision: Receiver<bool>, timeout: Duration) -> bool {
 
 struct Phone {
     config: StartConfig,
+    /// The LAN IP currently advertised over mDNS; refreshed on network changes.
+    advertise_address: Mutex<IpAddr>,
     runtime: tokio::runtime::Runtime,
     sender: Mutex<Option<Sender>>,
     lifecycle: tokio::sync::Mutex<()>,
@@ -248,6 +250,7 @@ fn phone(config: StartConfig) -> Arc<Phone> {
             Arc::new(Phone {
                 identity: Mutex::new(Some(identity_at(&config.files_dir))),
                 clients: Arc::new(FileClients::load(config.files_dir.join("clients.txt"))),
+                advertise_address: Mutex::new(config.address),
                 config,
                 runtime,
                 sender: Mutex::new(None),
@@ -340,6 +343,38 @@ pub fn set_cameras(cameras: Vec<CameraInfo>) {
     }
 }
 
+/// Refresh the LAN IP advertised over mDNS when the phone's network changes.
+/// `SenderConfig::bind` stays `0.0.0.0:DEFAULT_PORT`; only the advertised
+/// address (and the UI display) change.
+pub fn set_address(address: IpAddr) {
+    let Some(phone) = PHONE.get() else {
+        return;
+    };
+    {
+        let mut advertised = phone.advertise_address.lock().unwrap();
+        if *advertised == address {
+            return;
+        }
+        *advertised = address;
+    }
+    let text = address.to_string();
+    log_to_logcat(
+        tracing::Level::INFO,
+        &format!("set_address: advertising {text}"),
+    );
+    phone.update(move |ui| {
+        ui.set_address(text.into());
+        ui.set_port(i32::from(DEFAULT_PORT));
+    });
+    if phone.sender.lock().unwrap().is_some() {
+        let handle = phone.runtime.handle().clone();
+        let phone = phone.clone();
+        handle.spawn(async move {
+            phone.restart_sender().await;
+        });
+    }
+}
+
 pub fn set_codec_config(data: Vec<u8>) {
     log_to_logcat(
         tracing::Level::INFO,
@@ -402,7 +437,7 @@ pub fn run_ui() {
     let ui = AppWindow::new().expect("the window can be created");
     if let Some(phone) = PHONE.get() {
         *phone.ui.lock().unwrap() = Some(ui.as_weak());
-        let address = phone.config.address.to_string();
+        let address = phone.advertise_address.lock().unwrap().to_string();
         let running = phone.sender.lock().unwrap().is_some();
         let stream = phone.stream.lock().unwrap().clone();
         let streaming = stream.is_some();
@@ -597,8 +632,10 @@ impl Phone {
             audio: vec![],
             advertise: true,
             // G39: never advertise 0.0.0.0 when Wi-Fi is off; USB still works.
-            advertise_address: (!self.config.address.is_unspecified())
-                .then_some(self.config.address),
+            advertise_address: {
+                let address = *self.advertise_address.lock().unwrap();
+                (!address.is_unspecified()).then_some(address)
+            },
         };
         let mut sender = Sender::start(config).await?;
         let events = sender.take_events().expect("the sender has an event queue");
@@ -623,7 +660,7 @@ impl Phone {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         if let Err(err) = self.serve_locked().await {
-            tracing::error!(%err, "the sender could not restart after a camera list change");
+            tracing::error!(%err, "the sender could not restart after a settings change");
             let message = format!("{err}");
             self.update(move |ui| {
                 ui.set_running(false);

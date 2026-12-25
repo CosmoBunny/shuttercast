@@ -29,6 +29,10 @@ pub const FLAG_ECHO: u8 = 1 << 7;
 const ROTATION_SHIFT: u8 = 3;
 const ROTATION_MASK: u8 = 0b11 << ROTATION_SHIFT;
 const FRAME_FLAGS_MASK: u8 = FLAG_KEY | FLAG_CONFIG | FLAG_MIRROR | FLAG_DISCONT | ROTATION_MASK;
+/// Upper bound on recycled fragment buffers: `max_pending` (8) frames of at
+/// most `MAX_FRAGMENTS` fragments each. Steady-state reassembly keeps every
+/// buffer in this pool instead of allocating/freeing per fragment.
+const MAX_POOL_BUFFERS: usize = MAX_FRAGMENTS * 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -364,6 +368,12 @@ struct Pending {
 
 pub struct Depacketizer {
     pending: BTreeMap<u16, Pending>,
+    /// Recycled fragment buffers; cleared but retaining capacity.
+    pool: Vec<Vec<u8>>,
+    /// Reusable assembly buffer handed to `Frame` on delivery. Callers that
+    /// discard an assembled frame before sending can return its allocation
+    /// with `recycle_assembly`.
+    assembly: Vec<u8>,
     newest_seen: Option<u16>,
     last_delivered: Option<u16>,
     waiting_for_key: bool,
@@ -383,6 +393,8 @@ impl Depacketizer {
     pub fn with_max_payload(timeout: Duration, max_payload: usize) -> Self {
         Self {
             pending: BTreeMap::new(),
+            pool: Vec::new(),
+            assembly: Vec::new(),
             newest_seen: None,
             last_delivered: None,
             waiting_for_key: false,
@@ -413,9 +425,45 @@ impl Depacketizer {
     }
 
     pub fn reset(&mut self) {
-        self.pending.clear();
+        for (_, mut pending) in std::mem::take(&mut self.pending) {
+            self.recycle_fragments(&mut pending.fragments);
+        }
         self.pending_bytes = 0;
         self.waiting_for_key = true;
+    }
+
+    /// Return an assembled frame's buffer for reuse by a later `push`.
+    pub(crate) fn recycle_assembly(&mut self, mut buf: Vec<u8>) {
+        buf.clear();
+        if buf.capacity() > self.assembly.capacity() {
+            self.assembly = buf;
+        }
+    }
+
+    fn recycle_buffer(&mut self, mut buf: Vec<u8>) {
+        if buf.capacity() == 0 {
+            return;
+        }
+        buf.clear();
+        if self.pool.len() < MAX_POOL_BUFFERS {
+            self.pool.push(buf);
+        }
+    }
+
+    fn recycle_fragments(&mut self, fragments: &mut [Option<Vec<u8>>]) {
+        for slot in fragments.iter_mut() {
+            if let Some(buf) = slot.take() {
+                self.recycle_buffer(buf);
+            }
+        }
+    }
+
+    /// Remove a pending frame and recycle all of its fragment buffers.
+    fn remove_pending(&mut self, frame_id: u16) -> Option<Pending> {
+        let mut pending = self.pending.remove(&frame_id)?;
+        self.pending_bytes -= pending.bytes;
+        self.recycle_fragments(&mut pending.fragments);
+        Some(pending)
     }
 
     pub fn push(&mut self, header: &Header, payload: &[u8], now: Instant) -> Option<Frame> {
@@ -465,8 +513,7 @@ impl Depacketizer {
                 .filter(|k| is_older_u16(*k, frame_id))
                 .collect();
             for key in stale {
-                if let Some(removed) = self.pending.remove(&key) {
-                    self.pending_bytes -= removed.bytes;
+                if self.remove_pending(key).is_some() {
                     self.stats.frames_dropped += 1;
                 }
             }
@@ -517,7 +564,12 @@ impl Depacketizer {
             }
             // Idempotent duplicate; reuse the existing buffer without copying.
         } else {
-            entry.fragments[index] = Some(payload.to_vec());
+            // Directly pop from `self.pool` so the borrow of `self.pending`
+            // and the borrow of `self.pool` stay disjoint.
+            let mut buf = self.pool.pop().unwrap_or_default();
+            buf.clear();
+            buf.extend_from_slice(payload);
+            entry.fragments[index] = Some(buf);
             entry.received += 1;
             entry.bytes += payload.len();
             self.pending_bytes += payload.len();
@@ -546,12 +598,12 @@ impl Depacketizer {
             .collect();
         let had_loss = !older.is_empty();
         for key in older {
-            if let Some(removed) = self.pending.remove(&key) {
-                self.pending_bytes -= removed.bytes;
+            if self.remove_pending(key).is_some() {
                 self.stats.frames_dropped += 1;
             }
         }
         if !header.is_key() && (self.waiting_for_key || had_loss) {
+            self.recycle_fragments(&mut pending.fragments);
             self.waiting_for_key = true;
             self.stats.frames_dropped += 1;
             return None;
@@ -559,23 +611,24 @@ impl Depacketizer {
 
         let end = pending.end_index.unwrap() as usize;
         let data = if end == 0 {
-            pending
-                .fragments
-                .into_iter()
-                .next()
-                .flatten()
-                .unwrap_or_default()
+            // Single-fragment frame: hand the pooled fragment buffer straight
+            // to the caller without copying, and pool the assembly buffer's
+            // capacity instead.
+            let old_assembly = std::mem::take(&mut self.assembly);
+            self.recycle_buffer(old_assembly);
+            pending.fragments[0].take().unwrap_or_default()
         } else {
             let total = pending.fragments[..=end]
                 .iter()
                 .map(|fragment| fragment.as_ref().map_or(0, Vec::len))
                 .sum();
-            let mut data = Vec::with_capacity(total);
-            for fragment in &mut pending.fragments[..=end] {
-                if let Some(fragment) = fragment.take() {
-                    data.extend_from_slice(&fragment);
-                }
+            let mut data = std::mem::take(&mut self.assembly);
+            data.clear();
+            data.reserve(total);
+            for fragment in pending.fragments[..=end].iter().flatten() {
+                data.extend_from_slice(fragment);
             }
+            self.recycle_fragments(&mut pending.fragments);
             data
         };
         self.stats.frames_delivered += 1;
@@ -598,8 +651,7 @@ impl Depacketizer {
             .map(|(key, _)| *key)
             .collect();
         for key in &expired {
-            if let Some(removed) = self.pending.remove(key) {
-                self.pending_bytes -= removed.bytes;
+            if self.remove_pending(*key).is_some() {
                 self.stats.frames_dropped += 1;
             }
         }
@@ -610,8 +662,7 @@ impl Depacketizer {
     }
 
     fn drop_pending(&mut self, frame_id: u16) {
-        if let Some(removed) = self.pending.remove(&frame_id) {
-            self.pending_bytes -= removed.bytes;
+        if self.remove_pending(frame_id).is_some() {
             self.stats.frames_dropped += 1;
         }
         self.waiting_for_key = true;
@@ -628,9 +679,7 @@ impl Depacketizer {
             }) else {
                 break;
             };
-            if let Some(removed) = self.pending.remove(&oldest) {
-                self.pending_bytes -= removed.bytes;
-            }
+            self.remove_pending(oldest);
             self.stats.frames_dropped += 1;
             self.waiting_for_key = true;
         }
@@ -669,6 +718,15 @@ mod tests {
             ts16: 1234,
             flags,
             frag_index: 1,
+        }
+    }
+
+    fn fragment_header(frame_id: u16, frag_index: u8, flags: u8, seq: u32) -> Header {
+        Header {
+            seq,
+            frame_id,
+            frag_index,
+            ..header(Kind::Video, flags)
         }
     }
 
@@ -1059,6 +1117,213 @@ mod tests {
         assert_eq!(delivered.unwrap().data, [9; 25]);
         assert_eq!(depacketizer.stats().frames_delivered, 1);
         assert_eq!(depacketizer.stats().frames_dropped, 0);
+    }
+
+    #[test]
+    fn fragment_pool_and_assembly_buffer_are_reused_across_frames() {
+        let mut dep = Depacketizer::with_max_payload(Duration::from_millis(30), 10);
+        let now = Instant::now();
+        let key = FLAG_KEY;
+
+        // Out-of-order keyframe: marker (2), then 0, then 1.
+        assert!(
+            dep.push(
+                &fragment_header(1, 2, key | FLAG_MARKER, 2),
+                &[7, 8, 9],
+                now
+            )
+            .is_none()
+        );
+        assert!(
+            dep.push(&fragment_header(1, 0, key, 0), &[1, 2], now)
+                .is_none()
+        );
+        let first = dep
+            .push(&fragment_header(1, 1, key, 1), &[3, 4, 5], now)
+            .expect("contiguous prefix completes");
+        assert_eq!(first.data, [1, 2, 3, 4, 5, 7, 8, 9]);
+        assert_eq!(dep.pool.len(), 3);
+        let mut recycled: Vec<(*const u8, usize)> = dep
+            .pool
+            .iter()
+            .map(|buf| (buf.as_ptr(), buf.capacity()))
+            .collect();
+        recycled.sort_by_key(|(ptr, _)| *ptr);
+        let assembly_ptr = first.data.as_ptr();
+        let assembly_cap = first.data.capacity();
+        dep.recycle_assembly(first.data);
+        assert_eq!(dep.assembly.as_ptr(), assembly_ptr);
+        assert_eq!(dep.assembly.capacity(), assembly_cap);
+
+        // The second frame checks out those exact fragment buffers and reuses
+        // the recycled assembly buffer, without any new allocation.
+        assert!(
+            dep.push(&fragment_header(2, 0, key, 3), &[10, 20], now)
+                .is_none()
+        );
+        assert_eq!(dep.pool.len(), 2);
+        assert!(
+            dep.push(
+                &fragment_header(2, 2, key | FLAG_MARKER, 5),
+                &[70, 80, 90],
+                now
+            )
+            .is_none()
+        );
+        assert_eq!(dep.pool.len(), 1);
+        let second = dep
+            .push(&fragment_header(2, 1, key, 4), &[30, 40, 50], now)
+            .expect("contiguous prefix completes");
+        assert_eq!(second.data, [10, 20, 30, 40, 50, 70, 80, 90]);
+        assert_eq!(second.data.as_ptr(), assembly_ptr);
+        assert_eq!(second.data.capacity(), assembly_cap);
+        let mut recycled_again: Vec<(*const u8, usize)> = dep
+            .pool
+            .iter()
+            .map(|buf| (buf.as_ptr(), buf.capacity()))
+            .collect();
+        recycled_again.sort_by_key(|(ptr, _)| *ptr);
+        assert_eq!(recycled, recycled_again);
+        assert_eq!(dep.stats().frames_delivered, 2);
+        assert_eq!(dep.pending_bytes, 0);
+    }
+
+    #[test]
+    fn fragment_pool_recycles_on_timeout_reset_conflict_eviction_and_loss() {
+        let mut dep = Depacketizer::with_max_payload(Duration::from_millis(30), 10);
+        let start = Instant::now();
+        let key = FLAG_KEY;
+
+        // Timeout returns both checked-out buffers.
+        assert!(
+            dep.push(&fragment_header(1, 0, key, 0), &[1, 2], start)
+                .is_none()
+        );
+        assert!(
+            dep.push(&fragment_header(1, 2, key | FLAG_MARKER, 1), &[7], start)
+                .is_none()
+        );
+        assert!(dep.pool.is_empty());
+        assert!(dep.poll(start + Duration::from_millis(31)));
+        assert_eq!(dep.pool.len(), 2);
+        assert_eq!(dep.pending_bytes, 0);
+
+        // Reset returns buffers from still-pending frames.
+        assert!(
+            dep.push(&fragment_header(2, 0, key, 2), &[1], start)
+                .is_none()
+        );
+        assert!(dep.pool.len() == 1);
+        dep.reset();
+        assert_eq!(dep.pool.len(), 2);
+        assert_eq!(dep.pending_bytes, 0);
+        assert!(dep.waiting_for_key());
+
+        // A conflicting marker drops the frame and recycles its two buffers.
+        let mut ptrs_before: Vec<*const u8> = dep.pool.iter().map(|b| b.as_ptr()).collect();
+        ptrs_before.sort();
+        assert!(
+            dep.push(&fragment_header(3, 0, key, 3), &[1], start)
+                .is_none()
+        );
+        assert!(
+            dep.push(&fragment_header(3, 2, key | FLAG_MARKER, 4), &[3], start)
+                .is_none()
+        );
+        assert_eq!(dep.pool.len(), 0);
+        assert!(
+            dep.push(&fragment_header(3, 1, key | FLAG_MARKER, 5), &[2], start)
+                .is_none()
+        );
+        let mut ptrs_after: Vec<*const u8> = dep.pool.iter().map(|b| b.as_ptr()).collect();
+        ptrs_after.sort();
+        assert_eq!(ptrs_after, ptrs_before);
+        assert_eq!(dep.pending_bytes, 0);
+
+        // Recover with a keyframe, then check that evicting the oldest pending
+        // frame returns its buffer to the pool.
+        let mut seq = 6;
+        assert!(
+            dep.push(&fragment_header(4, 0, key | FLAG_MARKER, seq), &[4], start)
+                .is_some()
+        );
+        seq += 1;
+        let original_ptrs: Vec<*const u8> = dep.pool.iter().map(|b| b.as_ptr()).collect();
+        for id in 5..14u16 {
+            assert!(
+                dep.push(&fragment_header(id, 0, 0, seq), &[id as u8], start)
+                    .is_none()
+            );
+            seq += 1;
+        }
+        assert_eq!(dep.pending.len(), 8);
+        dep.reset();
+        assert_eq!(dep.pending_bytes, 0);
+        for ptr in original_ptrs {
+            assert!(
+                dep.pool.iter().any(|buf| buf.as_ptr() == ptr),
+                "evicted/reset fragment buffer must be recycled"
+            );
+        }
+
+        // Recover with a keyframe, then complete a non-key frame while an older
+        // frame is still pending: the loss check must recycle all fragments.
+        assert!(
+            dep.push(
+                &fragment_header(19, 0, key | FLAG_MARKER, seq),
+                &[19],
+                start
+            )
+            .is_some()
+        );
+        seq += 1;
+        let pool_before = dep.pool.len();
+        assert!(
+            dep.push(&fragment_header(20, 0, 0, seq), &[1, 2], start)
+                .is_none()
+        );
+        assert!(
+            dep.push(&fragment_header(21, 0, 0, seq + 1), &[3, 4], start)
+                .is_none()
+        );
+        assert!(
+            dep.push(&fragment_header(21, 1, FLAG_MARKER, seq + 2), &[5], start)
+                .is_none()
+        );
+        assert_eq!(dep.pool.len(), pool_before);
+        assert_eq!(dep.pending_bytes, 0);
+        // Older pending frame 20 plus the completed-but-lossy frame 21.
+        assert_eq!(dep.stats().frames_dropped, 5);
+    }
+
+    #[test]
+    fn out_of_order_duplicates_and_multiple_frames_share_the_pool() {
+        let mut fragmenter = Fragmenter::new(1, 10);
+        let mut dep = Depacketizer::with_max_payload(Duration::from_millis(30), 10);
+        let now = Instant::now();
+        let mut expected_pool = Vec::new();
+        for (id, flags) in [(0u16, FLAG_KEY), (1, 0), (2, FLAG_KEY), (3, 0)] {
+            let packets = fragmenter
+                .split(Kind::Video, id, id, flags, &[id as u8; 25])
+                .unwrap();
+            // Out-of-order with duplicates before the completing fragment.
+            let order: Vec<usize> = vec![2, 0, 2, 0, 1];
+            let mut delivered = None;
+            for index in order {
+                let packet = &packets[index];
+                delivered = dep.push(&packet.header, &packet.payload, now).or(delivered);
+            }
+            let frame = delivered.expect("frame should complete");
+            assert_eq!(frame.data, [id as u8; 25]);
+            assert_eq!(frame.id, id);
+            assert_eq!(dep.pending_bytes, 0);
+            expected_pool.push(frame.data.capacity());
+        }
+        assert_eq!(dep.stats().frames_delivered, 4);
+        assert_eq!(dep.stats().frames_dropped, 0);
+        assert_eq!(dep.pool.len(), 3);
+        assert_eq!(dep.pending_bytes, 0);
+        assert!(expected_pool.iter().all(|cap| *cap == 25));
     }
 
     #[test]

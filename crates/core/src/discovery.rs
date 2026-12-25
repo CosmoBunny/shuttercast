@@ -36,13 +36,8 @@ impl Advertiser {
             id.chars().take(12).collect::<String>()
         );
         let caps = codecs.join(",");
-        let properties = [
-            ("v", TXT_VERSION),
-            ("id", id),
-            ("name", name),
-            ("code", code),
-            ("caps", caps.as_str()),
-        ];
+        let ip = address.to_string();
+        let properties = txt_properties(id, name, code, &caps, &ip);
         let info = ServiceInfo::new(
             MDNS_SERVICE_TYPE,
             name,
@@ -65,6 +60,23 @@ impl Advertiser {
         let _ = self.daemon.unregister(&self.fullname);
         let _ = self.daemon.shutdown();
     }
+}
+
+fn txt_properties<'a>(
+    id: &'a str,
+    name: &'a str,
+    code: &'a str,
+    caps: &'a str,
+    ip: &'a str,
+) -> [(&'a str, &'a str); 6] {
+    [
+        ("v", TXT_VERSION),
+        ("id", id),
+        ("name", name),
+        ("code", code),
+        ("caps", caps),
+        ("ip", ip),
+    ]
 }
 
 pub struct Browser {
@@ -161,23 +173,21 @@ mod tests {
 
     #[test]
     fn describe_exposes_protocol_from_txt_v() {
-        let properties = [
-            ("v", TXT_VERSION),
-            ("id", "device-1"),
-            ("name", "Pixel 9"),
-            ("code", "123456"),
-            ("caps", "h264"),
-        ];
+        let address = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+        let ip = address.to_string();
+        let properties = txt_properties("device-1", "Pixel 9", "123456", "h264", &ip);
         let info = ServiceInfo::new(
             MDNS_SERVICE_TYPE,
             "Pixel 9",
             "shuttercast-device.local.",
-            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            address,
             crate::DEFAULT_PORT,
             &properties[..],
         )
         .unwrap();
-        let device = describe(&info.as_resolved_service());
+        let resolved = info.as_resolved_service();
+        assert_eq!(resolved.get_property_val_str("ip"), Some("192.168.1.20"));
+        let device = describe(&resolved);
         assert_eq!(device.protocol, 2);
         assert_eq!(device.id, "device-1");
         assert_eq!(device.name, "Pixel 9");
@@ -185,11 +195,25 @@ mod tests {
         assert_eq!(device.codecs, ["h264"]);
         assert_eq!(
             device.addresses,
-            [SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
-                crate::DEFAULT_PORT
-            )]
+            [SocketAddr::new(address, crate::DEFAULT_PORT)]
         );
+    }
+
+    #[test]
+    fn txt_properties_advertise_the_ip_explicitly() {
+        let properties = txt_properties("device-2", "Pixel 8", "654321", "h264,h265", "10.0.0.42");
+        let info = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            "Pixel 8",
+            "shuttercast-device-2.local.",
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 42)),
+            crate::DEFAULT_PORT,
+            &properties[..],
+        )
+        .unwrap();
+        let resolved = info.as_resolved_service();
+        assert_eq!(resolved.get_property_val_str("v"), Some(TXT_VERSION));
+        assert_eq!(resolved.get_property_val_str("ip"), Some("10.0.0.42"));
     }
 
     #[test]

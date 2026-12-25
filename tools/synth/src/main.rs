@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::Parser;
 use ffmpeg::codec::Flags;
-use ffmpeg::format::Pixel;
+use ffmpeg::util::format::Pixel;
 use ffmpeg::{Dictionary, Rational, frame, picture};
 use shuttercast_core::MEDIA_PORT_USB;
 use shuttercast_core::sender::{

@@ -1,24 +1,30 @@
 //! GPU preview in Slint's own OpenGL context (docs/V2_PLAN.md §2).
 //!
-//! `BorrowedOpenGLTextureBuilder` wraps a `GL_TEXTURE_2D` RGBA texture created
-//! during `Window::set_rendering_notifier` (`BeforeRendering`, `NativeOpenGL`).
-//! The decoder thread still produces packed RGBA bytes, but the UI uploads them
-//! into one persistent GL texture instead of allocating a new
-//! `SharedPixelBuffer` + Slint texture per frame. Software renderers and any
-//! non-OpenGL `GraphicsAPI` fall back to `SharedPixelBuffer` (G10/GPU gate).
+//! `BorrowedOpenGLTextureBuilder` wraps one of 3 rotating `GL_TEXTURE_2D`
+//! `GL_RGBA` textures created during `Window::set_rendering_notifier`
+//! (`BeforeRendering`, `NativeOpenGL`). The decoder thread produces packed NV12
+//! (Y + interleaved UV) at downscaled preview size; the UI converts NV12→RGBA
+//! with cached swscale into a reusable buffer and uploads it with
+//! `glTexSubImage2D` into the next texture id. Rotating 3 ids makes every frame
+//! a distinct `Image` value for Slint while reusing texture storage.
+//! Software renderers and non-OpenGL `GraphicsAPI`s fall back to
+//! `SharedPixelBuffer`.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_int, c_uint, c_void};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ffmpeg::{color, frame::Video as VideoFrame, util::format::Pixel as PixelFormat};
+use shuttercast_codec::Scalers;
 use slint::{
     BorrowedOpenGLTextureBuilder, BorrowedOpenGLTextureOrigin, ComponentHandle, GraphicsAPI, Image,
     RenderingState, Rgba8Pixel, SetRenderingNotifierError, SharedPixelBuffer,
 };
 
 use crate::AppWindow;
-use crate::pipeline::{PreviewFrame, PreviewSlot};
+use crate::pipeline::{ColorMatrix, ColorRange, PreviewFrame, PreviewSlot, nv12_size};
 
 const GL_TEXTURE_2D: c_uint = 0x0DE1;
 const GL_TEXTURE_BINDING_2D: c_uint = 0x8069;
@@ -65,11 +71,95 @@ fn upload_plan(current: Option<(u32, u32)>, next: (u32, u32)) -> UploadKind {
     }
 }
 
-/// CPU fallback: packed RGBA bytes -> `slint::Image` via `SharedPixelBuffer`.
+/// Cached swscale context and reusable scratch frame/buffer for NV12→RGBA.
+#[derive(Default)]
+struct CpuConverter {
+    scalers: Scalers,
+    video: Option<VideoFrame>,
+    rgba: Vec<u8>,
+}
+
+thread_local! {
+    static CPU_CONVERTER: RefCell<CpuConverter> = RefCell::new(CpuConverter::default());
+}
+
+/// Converts packed NV12 into reusable packed RGBA, preserving colorimetry.
+///
+/// Returns `None` for invalid geometry/input length.
+fn nv12_to_rgba(frame: &PreviewFrame) -> Option<usize> {
+    CPU_CONVERTER.with(|cell| {
+        let mut cpu = cell.borrow_mut();
+        let CpuConverter {
+            scalers,
+            video: scratch,
+            rgba,
+        } = &mut *cpu;
+        let (width, height) = (frame.width, frame.height);
+        let expected = nv12_size(width, height);
+        if width == 0
+            || height == 0
+            || width % 2 != 0
+            || height % 2 != 0
+            || frame.data.len() != expected
+        {
+            return None;
+        }
+        let reusable = scratch.as_ref().is_some_and(|v| {
+            v.format() == PixelFormat::NV12 && v.width() == width && v.height() == height
+        });
+        if !reusable {
+            *scratch = Some(VideoFrame::new(PixelFormat::NV12, width, height));
+        }
+        let video = scratch.as_mut()?;
+        video.set_color_space(match frame.color_matrix {
+            ColorMatrix::Bt601 => color::Space::SMPTE170M,
+            ColorMatrix::Bt709 => color::Space::BT709,
+        });
+        video.set_color_range(match frame.color_range {
+            ColorRange::Limited => color::Range::MPEG,
+            ColorRange::Full => color::Range::JPEG,
+        });
+        let y_size = width as usize * height as usize;
+        let y_stride = video.stride(0);
+        let uv_stride = video.stride(1);
+        if y_stride == width as usize && uv_stride == width as usize {
+            video.data_mut(0)[..y_size].copy_from_slice(&frame.data[..y_size]);
+            video.data_mut(1)[..expected - y_size].copy_from_slice(&frame.data[y_size..]);
+        } else {
+            for row in 0..height as usize {
+                let dst = row * y_stride;
+                video.data_mut(0)[dst..dst + width as usize]
+                    .copy_from_slice(&frame.data[row * width as usize..(row + 1) * width as usize]);
+            }
+            for row in 0..height as usize / 2 {
+                let dst = row * uv_stride;
+                let src = y_size + row * width as usize;
+                video.data_mut(1)[dst..dst + width as usize]
+                    .copy_from_slice(&frame.data[src..src + width as usize]);
+            }
+        }
+        scalers
+            .convert_to_buffer(video, PixelFormat::RGBA, rgba)
+            .ok()?;
+        Some(rgba.len())
+    })
+}
+
+/// CPU fallback: packed NV12 bytes -> RGBA -> `slint::Image` via
+/// `SharedPixelBuffer`.
 pub fn cpu_frame_to_image(frame: &PreviewFrame) -> Image {
-    let buffer =
-        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&frame.data, frame.width, frame.height);
-    Image::from_rgba8(buffer)
+    let Some(len) = nv12_to_rgba(frame) else {
+        return Image::default();
+    };
+    CPU_CONVERTER.with(|cell| {
+        let rgba = &cell.borrow().rgba;
+        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &rgba[..len],
+            frame.width,
+            frame.height,
+        );
+        Image::from_rgba8(buffer)
+    })
 }
 
 struct GlFunctions {
@@ -109,7 +199,6 @@ impl GlFunctions {
     fn load(get_proc_address: &dyn Fn(&CStr) -> *const c_void) -> Option<Self> {
         fn symbol<T>(get_proc_address: &dyn Fn(&CStr) -> *const c_void, name: &CStr) -> Option<T> {
             let ptr = get_proc_address(name);
-            // GL entry points are C function pointers, pointer-sized on all targets.
             (!ptr.is_null()).then(|| unsafe { std::mem::transmute_copy::<*const c_void, T>(&ptr) })
         }
         Some(Self {
@@ -130,9 +219,9 @@ impl GlFunctions {
         if pointer.is_null() {
             return "unknown OpenGL renderer".into();
         }
-        // SAFETY: GL_RENDERER returns a NUL-terminated string owned by the driver.
-        let name = unsafe { CStr::from_ptr(pointer.cast()) };
-        name.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(pointer.cast()) }
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -150,8 +239,10 @@ struct GpuPreview {
 
 impl GpuPreview {
     fn upload(&mut self, frame: &PreviewFrame) -> Option<Image> {
-        let expected = frame.width as usize * frame.height as usize * 4;
-        if frame.width == 0 || frame.height == 0 || frame.data.len() != expected {
+        let len = nv12_to_rgba(frame)?;
+        let (width, height) = (frame.width, frame.height);
+        let expected = width as usize * height as usize * 4;
+        if len != expected {
             return None;
         }
         let gl = &self.gl;
@@ -181,14 +272,14 @@ impl GpuPreview {
                 }
             };
             let current = self.textures[slot].map(|(_, w, h)| (w, h));
-            let data = frame.data.as_ptr().cast();
-            match upload_plan(current, (frame.width, frame.height)) {
+            let data = CPU_CONVERTER.with(|cell| cell.borrow().rgba.as_ptr().cast());
+            match upload_plan(current, (width, height)) {
                 UploadKind::Allocate | UploadKind::Resize => (gl.tex_image_2d)(
                     GL_TEXTURE_2D,
                     0,
                     GL_RGBA as c_int,
-                    frame.width as c_int,
-                    frame.height as c_int,
+                    width as c_int,
+                    height as c_int,
                     0,
                     GL_RGBA,
                     GL_UNSIGNED_BYTE,
@@ -199,14 +290,14 @@ impl GpuPreview {
                     0,
                     0,
                     0,
-                    frame.width as c_int,
-                    frame.height as c_int,
+                    width as c_int,
+                    height as c_int,
                     GL_RGBA,
                     GL_UNSIGNED_BYTE,
                     data,
                 ),
             }
-            self.textures[slot] = Some((id, frame.width, frame.height));
+            self.textures[slot] = Some((id, width, height));
 
             (gl.pixel_store_i32)(GL_UNPACK_ALIGNMENT, previous_unpack);
             (gl.bind_texture)(GL_TEXTURE_2D, previous_binding as c_uint);
@@ -214,7 +305,7 @@ impl GpuPreview {
             Some(
                 BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(
                     NonZeroU32::new(id)?,
-                    (frame.width, frame.height).into(),
+                    (width, height).into(),
                 )
                 .origin(BorrowedOpenGLTextureOrigin::TopLeft)
                 .build(),
@@ -233,22 +324,45 @@ impl GpuPreview {
     }
 }
 
-/// Installs the rendering notifier on the Slint window. `gpu_active` is true
-/// only while a native GL texture is live; otherwise `app::frame_tick` uses
-/// the `SharedPixelBuffer` path.
-pub fn install_preview_notifier(ui: &AppWindow, preview: PreviewSlot, gpu_active: Arc<AtomicBool>) {
+fn resolution_label(last: &mut Option<(u32, u32)>, dims: (u32, u32)) -> Option<String> {
+    (*last != Some(dims)).then(|| {
+        *last = Some(dims);
+        format!("{}×{}", dims.0, dims.1)
+    })
+}
+
+/// Updates the Resolution stat tile only when the oriented stream dimensions
+/// actually change, avoiding a per-frame `String` allocation and UI property set.
+pub(crate) fn update_resolution(
+    ui: &AppWindow,
+    last: &mut Option<(u32, u32)>,
+    frame: &PreviewFrame,
+) {
+    if let Some(label) = resolution_label(last, (frame.stream_width, frame.stream_height)) {
+        ui.set_resolution(label.into());
+    }
+}
+
+/// Installs the rendering notifier on the Slint window. One queued preview
+/// frame is consumed per `BeforeRendering` on both the borrowed-texture GPU
+/// path and the `SharedPixelBuffer` CPU path, so the redraw requested by the
+/// pipeline is the sole preview cadence (no UI heartbeat timers). `redraw` is
+/// called after a frame is consumed so bursts in the playout queue drain at the
+/// slot's paced cadence; it becomes a no-op once `take()` returns `None`.
+pub fn install_preview_notifier(
+    ui: &AppWindow,
+    preview: PreviewSlot,
+    gpu_active: Arc<AtomicBool>,
+    notifier_active: Arc<AtomicBool>,
+    redraw: Arc<dyn Fn() + Send + Sync>,
+) {
     let weak = ui.as_weak();
-    let registered = Arc::new(AtomicBool::new(false));
-    let registration_ok = registered.clone();
     let mut gpu: Option<GpuPreview> = None;
+    let mut last_resolution: Option<(u32, u32)> = None;
     let result = ui.window().set_rendering_notifier(move |state, api| {
-        let native_opengl = matches!(api, GraphicsAPI::NativeOpenGL { .. });
-        let registration = if registration_ok.load(Ordering::Relaxed) {
-            Ok(())
-        } else {
-            Err(SetRenderingNotifierError::Unsupported)
-        };
-        if backend_for(registration, native_opengl) != PreviewBackend::Gpu {
+        if backend_for(Ok(()), matches!(api, GraphicsAPI::NativeOpenGL { .. }))
+            != PreviewBackend::Gpu
+        {
             return;
         }
         let GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
@@ -275,55 +389,60 @@ pub fn install_preview_notifier(ui: &AppWindow, preview: PreviewSlot, gpu_active
                         textures: [None; GPU_TEXTURES],
                         next: 0,
                     });
-                    // Claim preview ownership immediately: otherwise frame_tick's
-                    // CPU fallback races BeforeRendering for every queued frame
-                    // and can keep the app on software uploads indefinitely.
+                    // Claim preview ownership immediately so frame_tick's CPU
+                    // fallback cannot race BeforeRendering for queued frames.
                     gpu_active.store(true, Ordering::Relaxed);
                 }
-                None => gpu_active.store(false, Ordering::Relaxed),
+                None => {
+                    tracing::warn!("cannot load OpenGL functions, using CPU fallback");
+                    gpu = None;
+                    gpu_active.store(false, Ordering::Relaxed);
+                }
             },
             RenderingState::BeforeRendering => {
-                let Some(gl) = gpu.as_mut() else {
-                    return;
-                };
-                // One frame per redraw: take() pops the front of the playout
-                // queue and gates only the very first frame (initial cushion).
                 let Some(frame) = preview.take() else {
                     return;
                 };
-                let Some(image) = gl.upload(&frame) else {
+                let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                if let Some(ui) = weak.upgrade() {
-                    tracing::debug!(
-                        width = frame.width,
-                        height = frame.height,
-                        bytes = frame.data.len(),
-                        "gpu preview uploaded"
-                    );
+                let image = match gpu.as_mut() {
+                    Some(gl) => match gl.upload(&frame) {
+                        Some(image) => Some(image),
+                        None => {
+                            tracing::warn!("GPU preview upload failed, using CPU fallback");
+                            Some(cpu_frame_to_image(&frame))
+                        }
+                    },
+                    None => Some(cpu_frame_to_image(&frame)),
+                };
+                if let Some(image) = image {
                     ui.set_frame(image);
-                    ui.set_resolution(frame.stream_resolution().into());
+                    update_resolution(&ui, &mut last_resolution, &frame);
+                    redraw();
                 }
             }
             RenderingState::RenderingTeardown => {
                 if let Some(gl) = gpu.as_mut() {
                     gl.teardown();
                 }
+                gpu = None;
                 gpu_active.store(false, Ordering::Relaxed);
             }
             _ => {}
         }
     });
-    registered.store(result.is_ok(), Ordering::Relaxed);
+    notifier_active.store(result.is_ok(), Ordering::Relaxed);
     match result {
         Ok(()) => tracing::debug!("GPU preview notifier installed"),
-        Err(err) => tracing::info!(%err, "GPU preview unavailable, using RGBA SharedPixelBuffer"),
+        Err(err) => tracing::info!(%err, "preview notifier unavailable, using CPU fallback"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::PreviewSlot;
 
     #[test]
     fn gpu_preview_falls_back_without_native_opengl_or_notifier() {
@@ -355,6 +474,48 @@ mod tests {
         assert_eq!(
             upload_plan(Some((640, 360)), (1280, 720)),
             UploadKind::Resize
+        );
+    }
+
+    #[test]
+    fn resolution_label_only_emits_on_dimension_changes() {
+        let mut last = None;
+        assert_eq!(
+            resolution_label(&mut last, (1920, 1080)),
+            Some("1920×1080".into())
+        );
+        assert_eq!(resolution_label(&mut last, (1920, 1080)), None);
+        assert_eq!(
+            resolution_label(&mut last, (1280, 720)),
+            Some("1280×720".into())
+        );
+        assert_eq!(resolution_label(&mut last, (1280, 720)), None);
+    }
+
+    #[test]
+    fn cpu_fallback_converts_nv12_to_rgba_via_scalers() {
+        let slot = PreviewSlot::default();
+        let mut data = vec![0u8; nv12_size(4, 2)];
+        data[..8].fill(128);
+        data[8..].fill(128);
+        let frame = slot.frame_with_color(
+            data,
+            4,
+            2,
+            1280,
+            720,
+            ColorMatrix::Bt709,
+            ColorRange::Limited,
+        );
+        let image = cpu_frame_to_image(&frame);
+        assert_eq!((image.size().width, image.size().height), (4, 2));
+        let rgb = CPU_CONVERTER.with(|cell| cell.borrow().rgba.clone());
+        assert_eq!(rgb.len(), 4 * 2 * 4);
+        assert!(
+            rgb.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| (110..=146).contains(&pixel[0]))
         );
     }
 }

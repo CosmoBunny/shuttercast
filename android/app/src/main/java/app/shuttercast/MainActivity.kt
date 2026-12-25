@@ -11,6 +11,9 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +23,10 @@ import java.net.NetworkInterface
 
 class MainActivity : NativeActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var networkCallbacks: List<ConnectivityManager.NetworkCallback> = emptyList()
+
+    @Volatile
+    private var advertisedAddress: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,13 +45,61 @@ class MainActivity : NativeActivity() {
         // advertises all device cameras (iQOO IDs 0, 1, 3).
         Log.i("Shuttercast", "MainActivity.onCreate calling Native.setCameraInfo/start")
         Native.setCameraInfo(cameraInfo())
+        val address = localAddress()
+        advertisedAddress = address.ifEmpty { null }
         Native.start(
-            localAddress(),
+            address,
             Build.MODEL,
             Build.MODEL,
             "Android " + Build.VERSION.RELEASE,
             filesDir.absolutePath,
         )
+        registerNetworkCallbacks()
+    }
+
+    /** Re-advertise the LAN IP whenever Wi-Fi or another network changes. */
+    private fun registerNetworkCallbacks() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        // Separate instances: ConnectivityManager keys registrations by the
+        // callback object, so reusing one for both requests can leak one on
+        // unregister.
+        val registered = mutableListOf<ConnectivityManager.NetworkCallback>()
+        runCatching {
+            val callback = addressCallback()
+            manager.registerDefaultNetworkCallback(callback)
+            callback
+        }.onSuccess { registered += it }
+            .onFailure { Log.w("Shuttercast", "cannot observe the default network", it) }
+        // Also watch non-default networks (e.g. Wi-Fi without internet).
+        // An empty NetworkRequest matches every network.
+        runCatching {
+            val callback = addressCallback()
+            manager.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            callback
+        }.onSuccess { registered += it }
+            .onFailure { Log.w("Shuttercast", "cannot observe all networks", it) }
+        networkCallbacks = registered
+    }
+
+    private fun addressCallback() = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refreshAdvertisedAddress()
+
+        override fun onLinkPropertiesChanged(
+            network: Network,
+            linkProperties: LinkProperties,
+        ) = refreshAdvertisedAddress()
+
+        override fun onLost(network: Network) = refreshAdvertisedAddress()
+    }
+
+    private fun refreshAdvertisedAddress() {
+        val address = localAddress()
+        if (address.isEmpty()) return
+        if (advertisedAddress == address) return
+        advertisedAddress = address
+        Log.i("Shuttercast", "advertised IP changed to $address")
+        Native.setAddress(address)
     }
 
     override fun onResume() {
@@ -71,6 +126,12 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        networkCallbacks.forEach { callback ->
+            runCatching { manager?.unregisterNetworkCallback(callback) }
+                .onFailure { Log.w("Shuttercast", "cannot unregister a network callback", it) }
+        }
+        networkCallbacks = emptyList()
         Commands.shutdownCameraService()
         multicastLock?.release()
         multicastLock = null

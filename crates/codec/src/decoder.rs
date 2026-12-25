@@ -1,10 +1,11 @@
 use ffmpeg::Dictionary;
 use ffmpeg::codec::Id;
 use ffmpeg::codec::decoder::Video;
+use ffmpeg::codec::packet::Mut as _;
 use ffmpeg::codec::threading;
 use ffmpeg::color;
-use ffmpeg::format::Pixel;
 use ffmpeg::frame;
+use ffmpeg::util::format::Pixel;
 
 use crate::{Error, Result};
 
@@ -31,6 +32,11 @@ pub struct Decoder {
     decoder: Video,
     finished: bool,
     _hw_device: Option<HwDevice>,
+    /// Reusable refcounted packet buffer for compressed access units. Its
+    /// bytes are only overwritten when `av_buffer_is_writable` confirms the
+    /// decoder no longer holds a reference to the previous packet.
+    packet: ffmpeg::Packet,
+    packet_capacity: usize,
 }
 
 struct HwDevice(*mut ffmpeg::ffi::AVBufferRef);
@@ -311,6 +317,8 @@ impl Decoder {
             decoder,
             finished: false,
             _hw_device: hw_device,
+            packet: ffmpeg::Packet::empty(),
+            packet_capacity: 0,
         })
     }
 
@@ -326,19 +334,76 @@ impl Decoder {
             .map(|_| hardware_acceleration_name())
     }
 
+    /// Feeds one access unit and returns **hardware frames without CPU readback**.
+    /// Use with [`Self::transfer`] after deciding whether a frame will actually
+    /// be displayed/written, so HFR reference frames skipped by playout pacing
+    /// never incur `av_hwframe_transfer_data`.
+    pub fn push_hw(&mut self, data: &[u8], pts: i64) -> Result<Vec<frame::Video>> {
+        self.send_packet(data, pts)
+    }
+
+    /// Transfers one hardware frame to a CPU-readable software frame
+    /// (`NV12`/`YUV420P`). No-op for software frames.
+    pub fn transfer(&self, frame: frame::Video) -> Result<frame::Video> {
+        Ok(normalize_full_range(transfer_from_hw(frame)?))
+    }
+
+    /// Feeds one access unit and returns CPU-readable frames (tests/reference).
     pub fn push(&mut self, data: &[u8], pts: i64) -> Result<Vec<frame::Video>> {
-        let mut packet = ffmpeg::Packet::new(data.len());
+        let frames = self.send_packet(data, pts)?;
+        frames
+            .into_iter()
+            .map(|frame| self.transfer(frame))
+            .collect()
+    }
+
+    fn send_packet(&mut self, data: &[u8], pts: i64) -> Result<Vec<frame::Video>> {
+        // A frame-threaded decoder may keep a reference to the packet buffer
+        // past send_packet; only overwrite our scratch buffer when its
+        // refcount is exactly one (we are the sole owner).
+        let writable = unsafe {
+            let ptr = self.packet.as_mut_ptr();
+            !(*ptr).buf.is_null()
+                && (*ptr).side_data_elems == 0
+                && ffmpeg::ffi::av_buffer_is_writable((*ptr).buf) == 1
+        };
+        if !writable || self.packet_capacity < data.len() {
+            self.packet = ffmpeg::Packet::new(data.len());
+            self.packet_capacity = data.len();
+        }
+        let packet = &mut self.packet;
+        unsafe {
+            let ptr = packet.as_mut_ptr();
+            (*ptr).size = data.len() as libc::c_int;
+            // FFmpeg bitstream readers may overread up to
+            // AV_INPUT_BUFFER_PADDING_SIZE bytes; keep that tail zeroed.
+            if !(*ptr).data.is_null() {
+                std::ptr::write_bytes(
+                    (*ptr).data.add(data.len()),
+                    0,
+                    ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize,
+                );
+            }
+        }
         match packet.data_mut() {
             Some(buffer) => buffer.copy_from_slice(data),
             None => return Ok(Vec::new()),
         }
         packet.set_pts(Some(pts));
-        match self.decoder.send_packet(&packet) {
-            Ok(()) => self.drain(),
+        unsafe {
+            let ptr = packet.as_mut_ptr();
+            (*ptr).dts = ffmpeg::ffi::AV_NOPTS_VALUE;
+            (*ptr).flags = 0;
+            (*ptr).duration = 0;
+            (*ptr).pos = -1;
+            (*ptr).stream_index = 0;
+        }
+        match self.decoder.send_packet(packet) {
+            Ok(()) => drain_raw(&mut self.decoder),
             Err(err) if is_again(&err) => {
-                let frames = self.drain()?;
-                self.decoder.send_packet(&packet)?;
-                let mut more = self.drain()?;
+                let frames = drain_raw(&mut self.decoder)?;
+                self.decoder.send_packet(packet)?;
+                let mut more = drain_raw(&mut self.decoder)?;
                 let mut frames = frames;
                 frames.append(&mut more);
                 Ok(frames)
@@ -353,7 +418,7 @@ impl Decoder {
     pub fn reset(&mut self) -> Result<()> {
         // Frame threading keeps a small pipeline of in-flight frames; emit any
         // that are already complete before flushing the rest (bounded loss).
-        let _ = self.drain();
+        let _ = drain_raw(&mut self.decoder);
         self.decoder.flush();
         Ok(())
     }
@@ -365,24 +430,29 @@ impl Decoder {
             self.decoder.send_eof()?;
             self.finished = true;
         }
-        self.drain()
+        drain(&mut self.decoder)
     }
+}
 
-    fn drain(&mut self) -> Result<Vec<frame::Video>> {
-        let mut frames = Vec::new();
-        loop {
-            let mut holder = frame::Video::empty();
-            match self.decoder.receive_frame(&mut holder) {
-                Ok(()) => {
-                    let holder = transfer_from_hw(holder)?;
-                    frames.push(normalize_full_range(holder));
-                }
-                Err(err) if is_again(&err) || matches!(err, ffmpeg::Error::Eof) => break,
-                Err(err) => return Err(err.into()),
-            }
+fn drain_raw(decoder: &mut Video) -> Result<Vec<frame::Video>> {
+    let mut frames = Vec::new();
+    loop {
+        let mut holder = frame::Video::empty();
+        match decoder.receive_frame(&mut holder) {
+            Ok(()) => frames.push(holder),
+            Err(err) if is_again(&err) || matches!(err, ffmpeg::Error::Eof) => break,
+            Err(err) => return Err(err.into()),
         }
-        Ok(frames)
     }
+    Ok(frames)
+}
+
+fn drain(decoder: &mut Video) -> Result<Vec<frame::Video>> {
+    let mut frames = Vec::new();
+    for frame in drain_raw(decoder)? {
+        frames.push(normalize_full_range(transfer_from_hw(frame)?));
+    }
+    Ok(frames)
 }
 
 /// FFmpeg 8 deprecates the `YUVJ*` pixel formats: the decoder still emits them
@@ -425,4 +495,41 @@ fn transfer_from_hw(holder: frame::Video) -> Result<frame::Video> {
 
 fn is_again(err: &ffmpeg::Error) -> bool {
     matches!(err, ffmpeg::Error::Other { errno } if *errno == libc::EAGAIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffmpeg::codec::packet::Ref as _;
+
+    #[test]
+    fn packet_buffer_is_only_reused_when_no_decoder_reference_remains() {
+        let units = crate::h264_access_units(include_bytes!("../tests/fixtures/pattern.h264"));
+
+        let mut software = Decoder::new(Codec::H264).unwrap();
+        for (index, unit) in units.iter().enumerate() {
+            software.push(unit, index as i64).unwrap();
+            let buf = unsafe { (*software.packet.as_ptr()).buf };
+            assert!(!buf.is_null());
+            // Frame threading keeps a reference to every packet buffer; the
+            // next push must therefore allocate a fresh buffer instead of
+            // mutating one the decoder still reads.
+            assert!(unsafe { ffmpeg::ffi::av_buffer_get_ref_count(buf) } > 1);
+        }
+
+        if let Ok(mut hardware) = Decoder::new_hwaccel(Codec::H264) {
+            let mut previous: *mut ffmpeg::ffi::AVBufferRef = std::ptr::null_mut();
+            let mut reused = 0;
+            for (index, unit) in units.iter().enumerate() {
+                hardware.push(unit, index as i64).unwrap();
+                let current = unsafe { (*hardware.packet.as_ptr()).buf };
+                assert!(!current.is_null());
+                if current == previous {
+                    reused += 1;
+                }
+                previous = current;
+            }
+            assert!(reused > 0, "hardware decode should reuse its packet buffer");
+        }
+    }
 }

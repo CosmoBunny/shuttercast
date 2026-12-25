@@ -9,7 +9,7 @@ use shuttercast_codec::Codec;
 use shuttercast_core::control::CameraState;
 use shuttercast_core::discovery::Browser;
 use shuttercast_core::receiver::{
-    ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent,
+    ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent, ReceiverStats,
 };
 use shuttercast_core::session::{QualityProfile, Transport, VideoCodec, VideoTarget};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -107,7 +107,9 @@ pub struct App {
     session: Mutex<Option<Session>>,
     pairing: Mutex<Option<std::sync::mpsc::Sender<PairingDecision>>>,
     preview: PreviewSlot,
+    redraw: Arc<dyn Fn() + Send + Sync>,
     preview_enabled: Arc<AtomicBool>,
+    ui_updating: Arc<AtomicBool>,
     gpu_active: Arc<AtomicBool>,
     hardware_decode: Arc<AtomicBool>,
     connecting: Arc<AtomicBool>,
@@ -121,12 +123,97 @@ pub struct App {
     active_usb_serial: Mutex<Option<String>>,
     browser: Mutex<Option<Browser>>,
     devices: Mutex<Vec<DeviceItem>>,
-    history: Mutex<Vec<f32>>,
+    history: Mutex<VecDeque<f32>>,
     events: Mutex<VecDeque<String>>,
-    diagnostics: Mutex<String>,
     forget: Mutex<Option<String>>,
     last_zoom: Mutex<Instant>,
     camera_index: std::sync::atomic::AtomicUsize,
+}
+
+fn format_details(stats: &ReceiverStats, hardware_decode: bool, gpu_active: bool) -> String {
+    let decoder_label = if hardware_decode {
+        format!(
+            "{} hardware",
+            shuttercast_codec::hardware_acceleration_name()
+        )
+    } else {
+        "software fallback".to_string()
+    };
+    let preview_label = if gpu_active { "OpenGL GPU" } else { "CPU" };
+    format!(
+        "Round trip {:.1} ms · jitter {:.1} ms · {} frames dropped · {} keyframes requested · decode {:.1} ms · decoder: {} · preview: {}",
+        f64::from(stats.rtt_us) / 1000.0,
+        f64::from(stats.jitter_us) / 1000.0,
+        stats.frames_dropped,
+        stats.keyframes_requested,
+        f64::from(stats.decode_us) / 1000.0,
+        decoder_label,
+        preview_label
+    )
+}
+
+/// Atomic flag that lets multiple decoder notifications coalesce into one
+/// event-loop redraw request.
+#[derive(Default)]
+struct CoalesceFlag(AtomicBool);
+
+impl CoalesceFlag {
+    /// Returns true only for the first caller until `clear` is invoked.
+    fn claim(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+
+    fn clear(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Coalesces frame notifications from the decoder thread into a single Slint
+/// redraw request. `invoke_from_event_loop` posts to the UI thread without
+/// blocking the pipeline; `Weak` avoids keeping the window alive after exit.
+struct RedrawState {
+    ui: slint::Weak<AppWindow>,
+    pending: CoalesceFlag,
+    notifier_active: Arc<AtomicBool>,
+    preview: PreviewSlot,
+    last_resolution: Mutex<Option<(u32, u32)>>,
+}
+
+impl RedrawState {
+    fn request(self: &Arc<Self>) {
+        if !self.pending.claim() {
+            return;
+        }
+        let state = self.clone();
+        if slint::invoke_from_event_loop(move || state.deliver()).is_err() {
+            self.pending.clear();
+        }
+    }
+
+    fn deliver(self: &Arc<Self>) {
+        self.pending.clear();
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        if self.notifier_active.load(Ordering::Relaxed) {
+            // The rendering notifier consumes one queued frame in BeforeRendering.
+            ui.window().request_redraw();
+            return;
+        }
+        // CPU fallback when no rendering notifier could be installed: upload
+        // one frame per event-loop delivery and re-arm while frames remain.
+        let Some(frame) = self.preview.take() else {
+            return;
+        };
+        gpu_preview::update_resolution(&ui, &mut self.last_resolution.lock().unwrap(), &frame);
+        ui.set_frame(gpu_preview::cpu_frame_to_image(&frame));
+        self.request();
+    }
+
+    fn callback(self: &Arc<Self>) -> Arc<dyn Fn() + Send + Sync> {
+        let state = self.clone();
+        Arc::new(move || state.request())
+    }
 }
 
 /// G09: bounded pairing wait; any timeout or cancelled dialog rejects.
@@ -154,6 +241,16 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         .enable_all()
         .build()?;
     let ui = AppWindow::new()?;
+    let preview = PreviewSlot::default();
+    let notifier_active = Arc::new(AtomicBool::new(false));
+    let redraw_state = Arc::new(RedrawState {
+        ui: ui.as_weak(),
+        pending: CoalesceFlag::default(),
+        notifier_active: notifier_active.clone(),
+        preview: preview.clone(),
+        last_resolution: Mutex::new(None),
+    });
+    let redraw = redraw_state.callback();
     let app = Arc::new(App {
         ui: ui.as_weak(),
         handle: runtime.handle().clone(),
@@ -162,8 +259,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         targets: Mutex::new(Vec::new()),
         session: Mutex::new(None),
         pairing: Mutex::new(None),
-        preview: PreviewSlot::default(),
+        preview,
+        redraw: redraw.clone(),
         preview_enabled: Arc::new(AtomicBool::new(true)),
+        ui_updating: Arc::new(AtomicBool::new(false)),
         gpu_active: Arc::new(AtomicBool::new(false)),
         hardware_decode: Arc::new(AtomicBool::new(false)),
         connecting: Arc::new(AtomicBool::new(false)),
@@ -177,15 +276,20 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         active_usb_serial: Mutex::new(None),
         browser: Mutex::new(Browser::start().ok()),
         devices: Mutex::new(Vec::new()),
-        history: Mutex::new(Vec::new()),
+        history: Mutex::new(VecDeque::new()),
         events: Mutex::new(VecDeque::new()),
-        diagnostics: Mutex::new(String::new()),
         forget: Mutex::new(None),
         last_zoom: Mutex::new(Instant::now() - Duration::from_secs(1)),
         camera_index: std::sync::atomic::AtomicUsize::new(0),
     });
 
-    gpu_preview::install_preview_notifier(&ui, app.preview.clone(), app.gpu_active.clone());
+    gpu_preview::install_preview_notifier(
+        &ui,
+        app.preview.clone(),
+        app.gpu_active.clone(),
+        notifier_active,
+        redraw,
+    );
 
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_quality_options(ModelRc::new(VecModel::from(
@@ -204,8 +308,12 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.set_mirror(config.mirror);
     ui.set_auto_connect(config.auto_connect);
     ui.set_can_reconnect(!config.last_address.is_empty());
-    let (_, label) = pipeline::sinks(&config.vcam, None);
+    let vcam_format = config.vcam_pixel_format();
+    let (_, label, _) = pipeline::sinks(&config.vcam, None, vcam_format);
     ui.set_vcam_name(label.into());
+    ui.set_selected_vcam_format(i32::from(
+        vcam_format == shuttercast_vcam::PixelFormat::Yuyv,
+    ));
     if let Some(hint) = shuttercast_vcam::hint() {
         ui.set_hint(hint.into());
     }
@@ -241,13 +349,13 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         let app = app.clone();
         move || app.decide(PairingDecision::Reject)
     });
-    ui.on_frame_tick({
-        let app = app.clone();
-        move || app.frame_tick()
-    });
     ui.on_stats_tick({
         let app = app.clone();
         move || app.stats_tick()
+    });
+    ui.on_vcam_format_changed({
+        let app = app.clone();
+        move |index| app.vcam_format_changed(index)
     });
     ui.on_settings_changed({
         let app = app.clone();
@@ -321,10 +429,24 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     runtime.spawn({
         let app = app.clone();
         async move {
-            let mut ticker = tokio::time::interval(Duration::from_millis(1500));
+            let mut idle_ticks = 0u32;
             loop {
-                ticker.tick().await;
+                let active =
+                    app.session.lock().unwrap().is_some() || app.connecting.load(Ordering::Relaxed);
+                if active {
+                    // Pause discovery (and adb) while a stream or connection is active.
+                    idle_ticks = 0;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
                 app.refresh_devices().await;
+                idle_ticks = idle_ticks.saturating_add(1);
+                let delay = if idle_ticks > 4 {
+                    Duration::from_secs(10)
+                } else {
+                    Duration::from_secs(5)
+                };
+                tokio::time::sleep(delay).await;
             }
         }
     });
@@ -415,6 +537,9 @@ impl App {
     }
 
     async fn refresh_devices(self: &Arc<Self>) {
+        if self.session.lock().unwrap().is_some() || self.connecting.load(Ordering::Relaxed) {
+            return;
+        }
         let wifi = self
             .browser
             .lock()
@@ -652,10 +777,15 @@ impl App {
         let mut events = receiver
             .take_events()
             .expect("the receiver has an event queue");
-        let (sinks, label) = pipeline::sinks(&config.vcam, None);
+        let (sinks, label, vcam_format) =
+            pipeline::sinks(&config.vcam, None, config.vcam_pixel_format());
         // A fresh stream starts with an empty queue and a fresh one-time delay.
+        // Display and sink playout share the capped rate; H.264 decoding stays
+        // at the full HFR capture rate to preserve reference frames.
+        let playout_fps_cap = config.playout_fps_cap();
+        let capped = pipeline::effective_playout_fps(video.fps, playout_fps_cap);
         self.preview.reset();
-        self.preview.set_target_fps(video.fps);
+        self.preview.set_target_fps(capped);
         self.hardware_decode.store(false, Ordering::Relaxed);
         let pipeline = pipeline::spawn(pipeline::PipelineInput {
             frames,
@@ -667,8 +797,11 @@ impl App {
             rotation: self.rotation.clone(),
             hardware_decode: self.hardware_decode.clone(),
             target_fps: video.fps,
+            playout_fps_cap,
+            vcam_format,
             decode_time: receiver.decode_time_reporter(),
             commands: receiver.commands(),
+            redraw: Some(self.redraw.clone()),
         });
 
         let names: Vec<SharedString> = hello
@@ -692,7 +825,9 @@ impl App {
             video.quality.label()
         );
         self.camera_index.store(0, Ordering::Relaxed);
+        let updating = self.ui_updating.clone();
         self.set(move |ui| {
+            updating.store(true, Ordering::SeqCst);
             ui.set_streaming(true);
             ui.set_connecting(false);
             ui.set_pairing_visible(false);
@@ -712,6 +847,7 @@ impl App {
             ui.set_torch(false);
             ui.set_zoom(1.0);
             ui.set_vcam_name(label.into());
+            updating.store(false, Ordering::SeqCst);
         });
         self.log(format!("Streaming from {} ({summary})", hello.device_name));
 
@@ -813,35 +949,6 @@ impl App {
         self.set(move |ui| ui.set_video_visible(visible));
     }
 
-    fn frame_tick(&self) {
-        // GPU path uploads one queued PreviewFrame per redraw in the rendering
-        // notifier; only the software/non-OpenGL fallback uses SharedPixelBuffer
-        // here. Both pop the front of the bounded playout queue (FIFO), so one
-        // frame is rendered per tick. request_redraw() from inside
-        // BeforeRendering is throttled by Slint, so drive the redraw cadence
-        // from this 16 ms timer instead.
-        if self.gpu_active.load(Ordering::Relaxed) {
-            if let Some(ui) = self.ui.upgrade() {
-                ui.window().request_redraw();
-            }
-            return;
-        }
-        let Some(frame) = self.preview.take() else {
-            return;
-        };
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        tracing::debug!(
-            width = frame.width,
-            height = frame.height,
-            bytes = frame.data.len(),
-            "cpu preview uploaded"
-        );
-        ui.set_frame(gpu_preview::cpu_frame_to_image(&frame));
-        ui.set_resolution(frame.stream_resolution().into());
-    }
-
     fn stats_tick(&self) {
         let Some(ui) = self.ui.upgrade() else {
             return;
@@ -862,57 +969,58 @@ impl App {
             stats.packets_lost as f64 * 100.0 / total as f64
         };
         ui.set_loss(format!("{loss:.1} %").into());
-        let decoder_label = if self.hardware_decode.load(Ordering::Relaxed) {
-            format!(
-                "{} hardware",
-                shuttercast_codec::hardware_acceleration_name()
-            )
-        } else {
-            "software fallback".to_string()
-        };
-        let preview_label = if self.gpu_active.load(Ordering::Relaxed) {
-            "OpenGL GPU"
-        } else {
-            "CPU"
-        };
-        let details = format!(
-            "Round trip {:.1} ms · jitter {:.1} ms · {} frames dropped · {} keyframes requested · decode {:.1} ms · decoder: {} · preview: {}",
-            f64::from(stats.rtt_us) / 1000.0,
-            f64::from(stats.jitter_us) / 1000.0,
-            stats.frames_dropped,
-            stats.keyframes_requested,
-            f64::from(stats.decode_us) / 1000.0,
-            decoder_label,
-            preview_label
+        let details = format_details(
+            &stats,
+            self.hardware_decode.load(Ordering::Relaxed),
+            self.gpu_active.load(Ordering::Relaxed),
         );
-        ui.set_details(details.clone().into());
+        ui.set_details(details.into());
 
         let mut history = self.history.lock().unwrap();
-        history.push(latency as f32);
+        history.push_back(latency as f32);
         if history.len() > HISTORY {
-            history.remove(0);
+            history.pop_front();
         }
-        let samples = history.clone();
-        drop(history);
-        ui.set_latency_history(ModelRc::new(VecModel::from(samples)));
+        // Rebuilding the Slint ModelRc is only needed while the details overlay
+        // is actually visible.
+        if ui.get_show_details() {
+            let samples: Vec<f32> = history.iter().copied().collect();
+            drop(history);
+            ui.set_latency_history(ModelRc::new(VecModel::from(samples)));
+        }
+    }
 
-        let config = self.config.lock().unwrap().clone();
-        let video = config.video();
-        *self.diagnostics.lock().unwrap() = format!(
-            "Shuttercast {}\nDevice: {} via {}\nStream: {}×{} at {} fps, H.264, {} kbps\n{}\nVirtual camera: {}\n",
-            env!("CARGO_PKG_VERSION"),
-            ui.get_device_name(),
-            ui.get_transport_label(),
-            video.width,
-            video.height,
-            video.fps,
-            video.bitrate_kbps,
-            details,
-            ui.get_vcam_name()
-        );
+    fn vcam_format_changed(self: &Arc<Self>, index: i32) {
+        let format = if index == 1 { "yuyv" } else { "nv12" };
+        {
+            let mut config = self.config.lock().unwrap();
+            if config.vcam_format == format {
+                return;
+            }
+            config.vcam_format = format.into();
+            let _ = self.store.save(&config);
+        }
+        let selected = i32::from(format == "yuyv");
+        self.set(move |ui| ui.set_selected_vcam_format(selected));
+        let address = self
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|session| session.address.clone());
+        if let Some(address) = address {
+            self.log(format!(
+                "Restarting the stream with {format} virtual camera format"
+            ));
+            self.teardown();
+            self.connect(address);
+        }
     }
 
     fn settings_changed(self: &Arc<Self>) {
+        if self.ui_updating.load(Ordering::SeqCst) {
+            return;
+        }
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -996,9 +1104,11 @@ impl App {
         };
         self.camera_index.store(index as usize, Ordering::Relaxed);
         if let Some(ui) = self.ui.upgrade() {
+            self.ui_updating.store(true, Ordering::SeqCst);
             ui.set_selected_camera(index);
             ui.set_target_options(ModelRc::new(VecModel::from(target_options(&targets))));
             ui.set_selected_target(selected as i32);
+            self.ui_updating.store(false, Ordering::SeqCst);
         }
     }
 
@@ -1033,11 +1143,14 @@ impl App {
                 resolve_target_index(&targets, config.width, config.height, config.fps)
             };
             let labels = target_options(&targets);
+            let updating = self.ui_updating.clone();
             self.set(move |ui| {
+                updating.store(true, Ordering::SeqCst);
                 ui.set_selected_camera(index as i32);
                 ui.set_target_options(ModelRc::new(VecModel::from(labels)));
                 ui.set_selected_target(selected as i32);
                 ui.set_torch(torch);
+                updating.store(false, Ordering::SeqCst);
             });
         } else {
             self.set(move |ui| ui.set_torch(torch));
@@ -1117,7 +1230,45 @@ impl App {
     }
 
     fn copy_diagnostics(&self) {
-        let mut text = self.diagnostics.lock().unwrap().clone();
+        let details = {
+            let session = self.session.lock().unwrap();
+            session
+                .as_ref()
+                .map(|session| {
+                    format_details(
+                        &session.receiver.stats(),
+                        self.hardware_decode.load(Ordering::Relaxed),
+                        self.gpu_active.load(Ordering::Relaxed),
+                    )
+                })
+                .unwrap_or_else(|| "No active stream".to_string())
+        };
+        let config = self.config.lock().unwrap().clone();
+        let video = config.video();
+        let (device_name, transport_label, vcam_name) = self
+            .ui
+            .upgrade()
+            .map(|ui| {
+                (
+                    ui.get_device_name().to_string(),
+                    ui.get_transport_label().to_string(),
+                    ui.get_vcam_name().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        let mut text = format!(
+            "Shuttercast {}\nDevice: {} via {}\nStream: {}×{} at {} fps, H.264, {} kbps\n{}\nVirtual camera: {} ({})\n",
+            env!("CARGO_PKG_VERSION"),
+            device_name,
+            transport_label,
+            video.width,
+            video.height,
+            video.fps,
+            video.bitrate_kbps,
+            details,
+            vcam_name,
+            config.vcam_format
+        );
         text.push_str("Recent events:\n");
         for line in self.events.lock().unwrap().iter() {
             text.push_str(line);
@@ -1133,6 +1284,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redraw_notifications_coalesce_until_delivered() {
+        let flag = CoalesceFlag::default();
+        assert!(flag.claim(), "first notification schedules a redraw");
+        assert!(!flag.claim(), "notifications before delivery coalesce");
+        assert!(!flag.claim());
+        flag.clear();
+        assert!(flag.claim(), "delivery re-arms coalescing");
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pairing_wait_is_bounded_and_returns_decision() {

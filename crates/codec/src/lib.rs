@@ -3,8 +3,8 @@ mod decoder;
 
 pub use converter::{Converter, Scalers};
 pub use decoder::{Codec, Decoder, hardware_acceleration_name};
-pub use ffmpeg::format::Pixel as PixelFormat;
 pub use ffmpeg::frame::Video as VideoFrame;
+pub use ffmpeg::util::format::Pixel as PixelFormat;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

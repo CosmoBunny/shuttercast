@@ -27,12 +27,16 @@ The first build is on the [releases page](https://github.com/shubhu121/shutterca
 | macOS, Apple silicon | [shuttercast-macos-arm64.dmg](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-macos-arm64.dmg) |
 | Linux x64 | [shuttercast-linux-x86_64.tar.gz](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-linux-x86_64.tar.gz) |
 
-The Windows zip holds `shuttercast.exe` together with the FFmpeg DLLs it
-needs. The macOS app bundle ships its own FFmpeg dylibs and is not signed, so
-the first launch takes a right-click and Open. The Linux tarball is a
-self-contained portable bundle: a real ELF `shuttercast` executable with an
-`$ORIGIN/lib` RPATH and its own FFmpeg/runtime libraries in `lib/` — it does not
-depend on the distro's FFmpeg/libavutil version.
+Desktop packages include only the FFmpeg libraries the decoder/converter
+actually uses (`avcodec`, `avutil`, `swscale`, `swresample`); unused
+`avfilter`/`avdevice`/`avformat` libraries are trimmed from the Windows zip, and
+the macOS and Linux bundles copy only the dylibs/libraries in the executable's
+dependency closure. The Windows zip holds `shuttercast.exe` together with those
+DLLs. The macOS app bundle is not signed, so the first launch takes a right-click
+and Open. The Linux tarball is a self-contained portable bundle: a real ELF
+`shuttercast` executable with an `$ORIGIN/lib` RPATH and its own FFmpeg/runtime
+libraries in `lib/` — it does not depend on the distro's FFmpeg/libavutil
+version.
 
 ## What works today
 
@@ -40,7 +44,7 @@ depend on the distro's FFmpeg/libavutil version.
 | --- | --- | --- |
 | Protocol core (v2) | in progress | v1 baseline: 37 core unit and session tests over real TLS, UDP and TCP; v2 adds the 13-byte header, dual-key AEAD, authenticated probes, marker reassembly and `Transport::Usb` with new core tests |
 | Desktop decoding | done (VA-API / D3D11VA / VideoToolbox) | decoded frames compared with the FFmpeg command line; VA-API hardware decode verified on Intel HD Graphics 4400; D3D11VA and VideoToolbox layers implemented, awaiting real Windows/macOS hardware validation |
-| Linux virtual camera | done (YUYV path) | unit tests; the build sandbox has no loopback device, so it has not been driven on one. An NV12 `V4L2_MEMORY_MMAP` writer is part of v2 |
+| Linux virtual camera | done (NV12 MMAP default, YUYV fallback) | unit tests; the build sandbox has no loopback device, so it has not been driven on one. NV12 `V4L2_MEMORY_MMAP` is the default; `--vcam-format yuyv` selects the legacy YUYV path |
 | Windows virtual camera | written | type-checked for Windows; not run on Windows |
 | macOS virtual camera | written | type-checked for macOS; not run on macOS. `crates/vcam-dal` is a separate CoreMediaIO DAL plug-in process sharing frames over POSIX SHM |
 | Desktop app | done | end-to-end with a synthetic phone; window rendered under Xvfb |
@@ -79,11 +83,13 @@ planned for 0.2.
 
 **Zero-copy goals, honestly.** The phone camera feeds the MediaCodec input
 surface directly (0 CPU pixel copies). On the desktop, v2 eliminates per-fragment
-bitstream copies with a pinned RX slab and borrowed buffers, uses NV12 MMAP for
-the Linux v4l2loopback writer (removing the NV12→YUYV swscale; 1 CPU pixel copy
-into the mmap ring remains), and aims for a GPU NV12→RGBA blit into the Linux
-OpenGL Slint preview. Encrypted UDP still performs 2 AES-GCM passes and 3–4 CPU
-bitstream copies; USB media over `adb forward` has no zero-copy DMA ring.
+bitstream copies with a pinned RX slab and borrowed buffers, uses NV12 MMAP by
+default for the Linux v4l2loopback writer (removing the NV12→YUYV swscale in
+that path; 1 CPU pixel copy into the mmap ring remains), offers `--vcam-format yuyv`
+as a fallback for devices that need YUYV, and aims for a GPU NV12→RGBA blit into
+the Linux OpenGL Slint preview. Encrypted UDP still performs 2 AES-GCM passes
+and 3–4 CPU bitstream copies; USB media over `adb forward` has no zero-copy DMA
+ring.
 Hardware H.264 decode (VA-API / D3D11VA / VideoToolbox) is implemented via
 strict FFmpeg hwaccel selection (`get_format` only returns the platform
 hardware pixel format) with a CPU transfer to the existing converter pipeline;
@@ -106,6 +112,10 @@ On Linux, load the loopback module once so that a virtual camera exists:
 ```sh
 sudo modprobe v4l2loopback exclusive_caps=1 card_label=Shuttercast
 ```
+
+The desktop writes NV12 (`V4L2_MEMORY_MMAP`) to v4l2loopback by default. If
+your loopback device or camera app only supports YUYV, pass
+`--vcam-format yuyv` to use the legacy YUYV writer instead.
 
 On macOS, install the CoreMediaIO DAL plug-in from `scripts/macos-camera.sh`
 (builds, ad-hoc signs and installs `libshuttercast_dal.dylib` as
@@ -163,7 +173,9 @@ shuttercast --headless --usb --sink-file out.yuv --duration 5
 ```
 
 Useful flags: `--connect HOST:PORT`, `--usb [SERIAL]`, `--headless`,
-`--vcam auto|none|DEVICE_ID`, `--sink-file PATH`, `--width/--height/--fps/--bitrate`,
+`--vcam auto|none|DEVICE_ID`, `--vcam-format nv12|yuyv` (default `nv12`;
+`yuyv` is the fallback for devices without NV12 MMAP support),
+`--sink-file PATH`, `--width/--height/--fps/--bitrate`,
 `--transport udp|usb`, `--accept-new`, `--duration SECONDS`, `--list-devices`,
 `--log LEVEL` (`RUST_LOG` overrides `--log`).
 

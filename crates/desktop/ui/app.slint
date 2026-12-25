@@ -136,6 +136,7 @@ export component AppWindow inherits Window {
     in-out property <[string]> quality-options: [];
     in-out property <int> selected-quality: 2;
     in-out property <int> selected-bitrate: 1;
+    in-out property <int> selected-vcam-format: 0;
     in-out property <bool> show-logs: true;
     in-out property <int> selected-camera: 0;
     in-out property <[string]> camera-names: [];
@@ -157,8 +158,8 @@ export component AppWindow inherits Window {
     callback reconnect-requested();
     callback pairing-accepted();
     callback pairing-rejected();
-    callback frame-tick();
     callback stats-tick();
+    callback vcam-format-changed(int);
     callback settings-changed();
     callback refresh-requested();
     callback camera-changed(int);
@@ -176,29 +177,15 @@ export component AppWindow inherits Window {
     callback about-requested();
     callback about-closed();
 
-    // ~60 Hz playout cadence: each tick/redraw pops one frame from the bounded queue.
+    // Event-driven preview: frames arriving from the pipeline request a redraw;
+    // the rendering notifier pops one frame per render (CPU fallback in app.rs).
+    // Stats heartbeat runs at 1 Hz only while streaming; zero timers when idle.
     Timer {
-        interval: 16ms;
-        running: true;
-        triggered => {
-            root.frame-tick();
-        }
-    }
-
-    Timer {
-        interval: 500ms;
-        running: true;
-        triggered => {
-            root.stats-tick();
-        }
-    }
-
-    // Blinky: 4 Hz heartbeat proves the Slint timer + render loop is alive.
-    Timer {
-        interval: 250ms;
-        running: true;
+        interval: 1000ms;
+        running: root.streaming;
         triggered => {
             root.blink = !root.blink;
+            root.stats-tick();
         }
     }
 
@@ -235,21 +222,30 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
-                Text {
-                    text: "Shuttercast";
-                    font-size: 22px;
-                    font-weight: 700;
-                    color: #f2f4f8;
-                }
-                Text {
-                    text: "Your phone is the webcam.";
-                    font-size: 13px;
-                    color: #8b93a7;
-                }
-                SectionLabel {
-                    text: "PHONES";
+                Rectangle {
+                    // Static sidebar branding header: no frame- or stats-driven properties.
+                    cache-rendering-hint: true;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Shuttercast";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: #f2f4f8;
+                        }
+                        Text {
+                            text: "Your phone is the webcam.";
+                            font-size: 13px;
+                            color: #8b93a7;
+                        }
+                        SectionLabel {
+                            text: "PHONES";
+                        }
+                    }
                 }
                 ScrollView {
+                    // Device/paired lists change on discovery or pairing, never per video frame.
+                    cache-rendering-hint: true;
                     vertical-stretch: 1;
                     VerticalLayout {
                         alignment: start;
@@ -377,10 +373,23 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.hint != "": Text {
+                    // Static help text: hint changes only on vcam setup, not per frame.
+                    cache-rendering-hint: true;
                     text: root.hint;
                     color: #ffb454;
                     font-size: 12px;
                     wrap: word-wrap;
+                }
+                FieldLabel {
+                    text: "Virtual camera format";
+                }
+                ComboBox {
+                    width: 100%;
+                    model: ["NV12 (default)", "YUYV fallback"];
+                    current-index <=> root.selected-vcam-format;
+                    selected => {
+                        root.vcam-format-changed(self.current-index);
+                    }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -406,6 +415,8 @@ export component AppWindow inherits Window {
             spacing: 12px;
             if !root.fullscreen: HorizontalLayout {
                 VerticalLayout {
+                    // Status header: only invalidates on the 1 Hz heartbeat or connection changes.
+                    cache-rendering-hint: true;
                     alignment: center;
                     HorizontalLayout {
                         spacing: 8px;
@@ -414,7 +425,7 @@ export component AppWindow inherits Window {
                             width: 10px;
                             height: 10px;
                             border-radius: 5px;
-                            background: root.blink ? #3ddc97 : #263041;
+                            background: root.streaming ? (root.blink ? #3ddc97 : #2ca573) : (root.connecting ? #ffb454 : #263041);
                         }
                         Text {
                             text: root.streaming ? root.device-name : (root.connecting ? "Connecting…" : "Not connected");
@@ -447,6 +458,10 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            // No cache-rendering-hint on this preview Rectangle, any ancestor of it, or the
+            // Image itself: root.frame changes on every decoded frame, so a cached layer here
+            // would be invalidated and re-uploaded on each frame instead of avoiding work.
+            // Hints are placed only on sibling/static subtrees outside the preview chain.
             Rectangle {
                 vertical-stretch: 1;
                 border-radius: 14px;
@@ -460,6 +475,8 @@ export component AppWindow inherits Window {
                     visible: root.streaming && root.video-visible;
                 }
                 if root.streaming && !root.video-visible: VerticalLayout {
+                    // Static placeholder; sibling of the preview Image, not an ancestor.
+                    cache-rendering-hint: true;
                     alignment: center;
                     Text {
                         text: "Video hidden — press Show video to resume";
@@ -469,6 +486,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 if !root.streaming: VerticalLayout {
+                    // Static help text shown only while idle.
+                    cache-rendering-hint: true;
                     alignment: center;
                     spacing: 6px;
                     Text {
@@ -498,6 +517,8 @@ export component AppWindow inherits Window {
                             width: 360px;
                             spacing: 4px;
                             Text {
+                                // Small static caption only; the latency-history bars at 1 Hz stay uncached.
+                                cache-rendering-hint: true;
                                 text: "Latency over the last 30 seconds";
                                 color: #8b93a7;
                                 font-size: 12px;
@@ -526,6 +547,8 @@ export component AppWindow inherits Window {
                 }
             }
             if root.streaming: HorizontalLayout {
+                // Camera/chip/slider toolbar: user-driven state only, no video or per-frame properties.
+                cache-rendering-hint: true;
                 spacing: 8px;
                 alignment: center;
                 ComboBox {
@@ -656,6 +679,8 @@ export component AppWindow inherits Window {
             if !root.fullscreen: HorizontalLayout {
                 spacing: 10px;
                 if root.show-logs: Rectangle {
+                    // Diagnostics log changes on events only, never per video frame.
+                    cache-rendering-hint: true;
                     horizontal-stretch: 1;
                     height: 78px;
                     border-radius: 10px;

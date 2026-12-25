@@ -51,17 +51,30 @@ impl MediaKey {
         domain: u8,
         epoch: u8,
     ) -> Result<()> {
+        let len = self.open_in_place_slice(header, payload.as_mut_slice(), domain, epoch)?;
+        payload.truncate(len);
+        Ok(())
+    }
+
+    /// Authenticate and decrypt `payload` in place, returning the plaintext
+    /// length. Lets receive paths decrypt directly in their network buffer
+    /// without copying ciphertext into a scratch `Vec`.
+    pub fn open_in_place_slice(
+        &self,
+        header: &[u8; HEADER_LEN],
+        payload: &mut [u8],
+        domain: u8,
+        epoch: u8,
+    ) -> Result<usize> {
         let plain = self
             .key
             .open_in_place(
                 nonce(header, domain, epoch),
                 Aad::from(&header[..]),
-                payload.as_mut_slice(),
+                payload,
             )
             .map_err(|_| Error::Protocol("media packet failed authentication".into()))?;
-        let len = plain.len();
-        payload.truncate(len);
-        Ok(())
+        Ok(plain.len())
     }
 }
 
@@ -162,6 +175,53 @@ mod tests {
         assert_eq!(payload.len(), 9 + TAG_LEN);
         receiver.open(&raw, &mut payload, DOMAIN_MEDIA, 0).unwrap();
         assert_eq!(payload, b"a picture");
+    }
+
+    #[test]
+    fn open_in_place_slice_matches_vec_open_and_detects_tampering() {
+        let (sender, _) = derive_keys(&[23u8; 32]).unwrap();
+        let (receiver, _) = derive_keys(&[23u8; 32]).unwrap();
+        let raw = header(Kind::Video, 5, 11);
+        // Seal into a standalone ciphertext slice and place it into a larger
+        // buffer to exercise decrypting an arbitrary sub-slice in place.
+        let mut ciphertext = b"a picture".to_vec();
+        sender.seal(&raw, &mut ciphertext, DOMAIN_MEDIA, 0).unwrap();
+        let mut wire = vec![0u8; HEADER_LEN + ciphertext.len() + 5];
+        wire[..HEADER_LEN].copy_from_slice(&raw);
+        wire[HEADER_LEN..HEADER_LEN + ciphertext.len()].copy_from_slice(&ciphertext);
+
+        let plain_len = receiver
+            .open_in_place_slice(
+                &raw,
+                &mut wire[HEADER_LEN..HEADER_LEN + ciphertext.len()],
+                DOMAIN_MEDIA,
+                0,
+            )
+            .unwrap();
+        assert_eq!(plain_len, 9);
+        assert_eq!(&wire[HEADER_LEN..HEADER_LEN + plain_len], b"a picture");
+        // Bytes past the ciphertext/tag in the receive buffer are untouched.
+        assert_eq!(&wire[HEADER_LEN + ciphertext.len()..], &[0u8; 5]);
+
+        // Short ciphertext and tampering must be rejected without exposing data.
+        assert!(
+            receiver
+                .open_in_place_slice(&raw, &mut wire[HEADER_LEN..HEADER_LEN + 3], DOMAIN_MEDIA, 0)
+                .is_err()
+        );
+        let mut tampered = ciphertext.clone();
+        tampered[0] ^= 1;
+        assert!(
+            receiver
+                .open_in_place_slice(&raw, &mut tampered, DOMAIN_MEDIA, 0)
+                .is_err()
+        );
+        let mut wrong_domain = ciphertext;
+        assert!(
+            receiver
+                .open_in_place_slice(&raw, &mut wrong_domain, DOMAIN_ECHO, 0)
+                .is_err()
+        );
     }
 
     #[test]

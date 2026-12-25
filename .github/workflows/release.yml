@@ -66,7 +66,16 @@ jobs:
             printf '%s\n' "$check" | grep 'not found'
             exit 1
           fi
-          printf '%s\n' "$check" | grep -E 'libav|libsw' || true
+          # List the bundled FFmpeg libraries for transparency, and make sure the
+          # ldd closure did not pull in unused FFmpeg components.
+          echo "Bundled FFmpeg libraries:"
+          find dist/lib -maxdepth 1 \( -name 'libav*.so*' -o -name 'libsw*.so*' \) -printf '  %f\n' | sort
+          for unused in libavfilter libavdevice libavformat; do
+            if find dist/lib -maxdepth 1 -name "$unused.so*" | grep -q .; then
+              echo "Unexpected unused FFmpeg library in bundle: $unused" >&2
+              exit 1
+            fi
+          done
           cp README.md LICENSE dist/
           tar -C dist -czf shuttercast-linux-x86_64.tar.gz .
       - uses: actions/upload-artifact@v4
@@ -97,7 +106,18 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\shuttercast.exe dist\
-          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" dist\
+          # Copy only the FFmpeg libraries the decoder/converter actually need:
+          # avcodec (which depends on swresample), avutil and swscale.
+          # avfilter, avdevice and avformat are unused and stay out of the zip.
+          # Globs keep this resilient if the BtbN DLL version suffixes change.
+          foreach ($pattern in @('avcodec-*.dll', 'avutil-*.dll', 'swscale-*.dll', 'swresample-*.dll')) {
+            $dlls = @(Get-ChildItem "$env:FFMPEG_DIR\bin\$pattern" -ErrorAction SilentlyContinue)
+            if ($dlls.Count -eq 0) {
+              throw "Missing required FFmpeg DLL matching $pattern in $env:FFMPEG_DIR\bin"
+            }
+            Copy-Item $dlls.FullName dist\
+          }
+          Get-ChildItem dist\*.dll | Select-Object -ExpandProperty Name
           Copy-Item README.md, LICENSE dist\
           Compress-Archive dist\* shuttercast-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
@@ -283,23 +303,49 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           TAG="$GITHUB_REF_NAME"
-          if [[ "$TAG" == *beta* ]]; then
+          PRE=""
+          if [[ "$TAG" == *beta.2* ]]; then
+            TITLE="Shuttercast Beta 2: Death Optimization"
+            PRE="--prerelease"
+          elif [[ "$TAG" == *beta* ]]; then
             TITLE="Shuttercast Beta 1"
             PRE="--prerelease"
           else
             TITLE="$TAG"
-            PRE=""
           fi
-          cat > release-notes.md <<'EOF'
-          # Shuttercast Beta 1
+          printf '# %s\n\n' "$TITLE" > release-notes.md
+          if [[ "$TAG" == *beta.2* ]]; then
+            cat >> release-notes.md <<'EOF'
+          **Beta 2: Death Optimization** — major CPU/RAM reduction while idle and streaming.
 
+          - Removed all always-on UI timers: event-driven redraw on frame arrival, 1 Hz stats only while streaming, paused discovery/adb polling while streaming.
+          - NV12 is the default Linux virtual-camera format (`V4L2_MEMORY_MMAP`); `--vcam-format yuyv` restores legacy YUYV.
+          - Playout capped to 60 fps by default (`--playout-fps-cap`, 0 = uncapped) while all HFR H.264 reference frames are still decoded.
+          - Deferred VA-API→CPU frame transfer until after playout pacing: skipped HFR frames never leave GPU memory.
+          - Pooled frame/buffer assembly, direct `sws_scale` into packed NV12/YUYV/RGBA buffers, in-place AEAD decrypt and fragment buffer pools, Slint `cache-rendering-hint` on static UI subtrees only.
+          - Desktop packages bundle only needed FFmpeg libraries; Linux tarball is a self-contained portable bundle with a real ELF `shuttercast` binary and `$ORIGIN/lib` RPATH (independent of the distro's libavutil version).
+          - Android auto-advertises its LAN IP over mDNS (TXT `ip`) and refreshes on network changes.
+
+          Measured on Haswell i5-4210U / Intel HD 4400 (VA-API + v4l2loopback):
+          - Idle GUI CPU: 61.3% → 1.75% of one core (DroidCam idle 5.02%).
+          - Streaming CPU: 158.3% → 40–48% of one core (release build), decoder thread 55% → 15%.
+          - Streaming RAM settled to ~48 MiB RSS / ~38 MiB PSS.
+
+          ## Tested platforms
+
+          - **Linux**: tested on x86_64 with VA-API hardware decode and v4l2loopback NV12 MMAP.
+          - **Android**: tested on iQOO I2127 (Android 14, arm64-v8a) with hardware H.264 encode, Wi-Fi and USB streaming.
+          - **Windows / macOS**: release binaries include D3D11VA / VideoToolbox hardware decode layers, but those backends and virtual camera implementations still await real-hardware validation. Hardware testing so far is on Linux and Android.
+          EOF
+          else
+            cat >> release-notes.md <<'EOF'
           Desktop and Android builds for the v2 feature wave:
 
           - device-enumerated video targets from Camera2 + MediaCodec (including HFR 60/120 fps when the phone supports it)
           - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
           - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, phone LAN IP + port card, phone-side pairing approval and live stats
           - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
-          - Linux tarball is a self-contained portable bundle: real ELF `shuttercast` binary with RPATH to bundled FFmpeg/runtime libraries (independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
+          - desktop packages bundle only the FFmpeg libraries actually needed (no unused avfilter/avdevice/avformat); Linux tarball is a self-contained portable bundle with a real ELF `shuttercast` binary and `$ORIGIN/lib` RPATH (independent of the distro FFmpeg/libavutil version), and the macOS app bundle ships its dylibs
           - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
 
           ## Tested platforms
@@ -308,6 +354,7 @@ jobs:
           - **Android**: tested on iQOO I2127 (Android 14, arm64-v8a) with hardware H.264 encode, Wi-Fi and USB streaming.
           - **Windows / macOS**: release binaries include the D3D11VA (Windows) and VideoToolbox (macOS) hardware decode layers, but those backends and the virtual camera implementations have not yet been hardware-validated on real Windows/macOS machines. Hardware testing so far is on Linux and Android.
           EOF
+          fi
           # Remove any stale/duplicate release records for this tag before publishing.
           gh api --paginate "repos/$REPO/releases" \
             --jq ".[] | select(.tag_name == \"$TAG\") | .id" |

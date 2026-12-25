@@ -309,6 +309,27 @@ pub fn start<'local>(
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
+/// Refresh the advertised LAN IP when the phone's network changes.
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn set_address<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    address: JString<'local>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let address = text(env, &address)?;
+            match address.parse::<IpAddr>() {
+                Ok(parsed) => phone::set_address(parsed),
+                Err(err) => {
+                    tracing::warn!(%err, %address, "ignoring an invalid advertised address");
+                }
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
 /// Parses `w:h:fps:sensor_fps:max_kbps` entries joined by `;` as produced by
 /// `MainActivity.cameraInfo()`.
 fn parse_targets(spec: &str) -> Vec<VideoTarget> {

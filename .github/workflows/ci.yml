@@ -54,6 +54,7 @@ jobs:
       - name: Install FFmpeg development libraries (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        # Keep this pinned FFmpeg asset in sync with the Windows job in release.yml.
         run: |
           Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg

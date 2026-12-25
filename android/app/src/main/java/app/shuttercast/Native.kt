@@ -15,6 +15,8 @@ object Native {
         filesDir: String,
     )
 
+    external fun setAddress(address: String)
+
     external fun setCameraInfo(cameras: Array<String>)
 
     external fun setCodecConfig(data: ByteArray)

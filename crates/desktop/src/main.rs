@@ -39,6 +39,9 @@ struct Options {
     /// Virtual camera to feed: auto, none, or a device id
     #[arg(long)]
     vcam: Option<String>,
+    /// Virtual camera pixel format: nv12 or yuyv
+    #[arg(long, value_parser = ["nv12", "yuyv"])]
+    vcam_format: Option<String>,
     /// Also write YUYV frames to this file
     #[arg(long, value_name = "PATH")]
     sink_file: Option<std::path::PathBuf>,
@@ -48,6 +51,9 @@ struct Options {
     height: Option<u32>,
     #[arg(long)]
     fps: Option<u32>,
+    /// Cap sink and preview playout to this fps (0 = uncapped)
+    #[arg(long, value_name = "FPS")]
+    playout_fps_cap: Option<u32>,
     #[arg(long)]
     bitrate: Option<u32>,
     #[arg(long, value_parser = ["udp", "usb"])]
@@ -92,6 +98,9 @@ fn main() -> Result<()> {
     if let Some(fps) = options.fps {
         config.fps = fps;
     }
+    if let Some(playout_fps_cap) = options.playout_fps_cap {
+        config.playout_fps_cap = playout_fps_cap;
+    }
     if let Some(bitrate) = options.bitrate {
         config.bitrate_kbps = bitrate;
     }
@@ -100,6 +109,9 @@ fn main() -> Result<()> {
     }
     if let Some(vcam) = &options.vcam {
         config.vcam = vcam.clone();
+    }
+    if let Some(vcam_format) = &options.vcam_format {
+        config.vcam_format = vcam_format.clone();
     }
 
     if options.list_devices {
@@ -250,7 +262,11 @@ async fn stream_headless(
     target: &Target,
 ) -> Result<()> {
     let addr = target.addr;
-    let (sinks, label) = pipeline::sinks(&config.vcam, options.sink_file.as_deref());
+    let (sinks, label, vcam_format) = pipeline::sinks(
+        &config.vcam,
+        options.sink_file.as_deref(),
+        config.vcam_pixel_format(),
+    );
     if sinks.is_empty() {
         tracing::warn!("no output is configured, frames are decoded but not written anywhere");
     }
@@ -295,8 +311,11 @@ async fn stream_headless(
         preview_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         mirror: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(config.mirror)),
         rotation: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
+        vcam_format,
+        redraw: None,
         hardware_decode: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         target_fps: config.video().fps,
+        playout_fps_cap: config.playout_fps_cap(),
         decode_time: receiver.decode_time_reporter(),
         commands: receiver.commands(),
     });
@@ -368,6 +387,28 @@ mod tests {
             Some(Some("SERIAL"))
         );
         assert!(options.headless);
+    }
+
+    #[test]
+    fn cli_selects_vcam_pixel_format() {
+        let options = Options::try_parse_from(["shuttercast", "--vcam-format", "nv12"]).unwrap();
+        assert_eq!(options.vcam_format.as_deref(), Some("nv12"));
+        let options = Options::try_parse_from(["shuttercast", "--vcam-format", "yuyv"]).unwrap();
+        assert_eq!(options.vcam_format.as_deref(), Some("yuyv"));
+        assert!(Options::try_parse_from(["shuttercast", "--vcam-format", "rgb"]).is_err());
+    }
+
+    #[test]
+    fn cli_overrides_playout_fps_cap() {
+        let options = Options::try_parse_from(["shuttercast"]).unwrap();
+        assert_eq!(options.playout_fps_cap, None);
+        for fps in [0, 30, 60] {
+            let options =
+                Options::try_parse_from(["shuttercast", "--playout-fps-cap", &fps.to_string()])
+                    .unwrap();
+            assert_eq!(options.playout_fps_cap, Some(fps));
+        }
+        assert!(Options::try_parse_from(["shuttercast", "--playout-fps-cap", "-1"]).is_err());
     }
 
     #[test]

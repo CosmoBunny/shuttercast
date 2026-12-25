@@ -523,7 +523,8 @@ struct Pipeline {
     capture_sample: Arc<Mutex<Option<(u64, u64)>>>,
     last_probe_t1: Arc<AtomicU64>,
     last_ping_t1: Arc<AtomicU64>,
-    /// Reusable buffers: no per-fragment `to_vec()` for AEAD open.
+    /// Reusable ciphertext scratch for the legacy TLS record media path
+    /// (`RecordReader::read` exposes only an immutable slice).
     media_scratch: Vec<u8>,
     probe_scratch: Vec<u8>,
     last_keyframe_request: Option<Instant>,
@@ -601,7 +602,8 @@ impl Pipeline {
         }
     }
 
-    fn handle_datagram(&mut self, datagram: &[u8], now: Instant) {
+    /// Decrypts `datagram[HEADER_LEN..]` in place in the caller's receive buffer.
+    fn handle_datagram(&mut self, datagram: &mut [u8], now: Instant) {
         if datagram.len() < HEADER_LEN {
             return;
         }
@@ -618,18 +620,15 @@ impl Pipeline {
             Kind::Probe => self.handle_probe(&header, &datagram[HEADER_LEN..]),
             Kind::Video => {
                 let epoch = self.keys.epoch.load(Ordering::Relaxed);
-                self.media_scratch.clear();
-                self.media_scratch
-                    .extend_from_slice(&datagram[HEADER_LEN..]);
-                if self
-                    .keys
-                    .s2r
-                    .open(&raw13, &mut self.media_scratch, DOMAIN_MEDIA, epoch)
-                    .is_err()
-                {
+                let Ok(plain_len) = self.keys.s2r.open_in_place_slice(
+                    &raw13,
+                    &mut datagram[HEADER_LEN..],
+                    DOMAIN_MEDIA,
+                    epoch,
+                ) else {
                     return;
-                }
-                self.handle_video(&header, now);
+                };
+                self.handle_video(&header, &datagram[HEADER_LEN..HEADER_LEN + plain_len], now);
             }
             Kind::Audio => {}
         }
@@ -650,21 +649,25 @@ impl Pipeline {
             return;
         }
         let epoch = self.keys.epoch.load(Ordering::Relaxed);
-        self.media_scratch.clear();
-        self.media_scratch.extend_from_slice(&bytes[HEADER_LEN..]);
-        if self
-            .keys
-            .s2r
-            .open(&raw13, &mut self.media_scratch, DOMAIN_MEDIA, epoch)
-            .is_err()
-        {
+        // Temporarily move the reusable scratch out so `handle_video(&mut self)`
+        // can borrow its decrypted prefix without a conflicting `self` borrow.
+        let mut scratch = std::mem::take(&mut self.media_scratch);
+        scratch.clear();
+        scratch.extend_from_slice(&bytes[HEADER_LEN..]);
+        let Ok(plain_len) =
+            self.keys
+                .s2r
+                .open_in_place_slice(&raw13, &mut scratch, DOMAIN_MEDIA, epoch)
+        else {
+            self.media_scratch = scratch;
             return;
-        }
-        self.handle_video(&header, now);
+        };
+        self.handle_video(&header, &scratch[..plain_len], now);
+        self.media_scratch = scratch;
     }
 
-    fn handle_video(&mut self, header: &Header, now: Instant) {
-        self.bytes_in_window += self.media_scratch.len() as u64;
+    fn handle_video(&mut self, header: &Header, payload: &[u8], now: Instant) {
+        self.bytes_in_window += payload.len() as u64;
         if let Some((last_ts16, last_arrival)) = self.last_arrival {
             let transit = now.saturating_duration_since(last_arrival).as_micros() as f64;
             let delta_us = f64::from(header.ts16.wrapping_sub(last_ts16)) * 1000.0 / 90.0;
@@ -676,33 +679,43 @@ impl Pipeline {
         if self.assembly_start.is_none_or(|(id, _)| id != frame_id) {
             self.assembly_start = Some((frame_id, now));
         }
-        let mut frame = self
-            .depacketizer
-            .lock()
-            .unwrap()
-            .push(header, &self.media_scratch, now);
-        if let Some(frame) = &mut frame {
-            if let Some((_, start)) = self.assembly_start.take() {
-                let span = now.saturating_duration_since(start).as_micros() as f64;
-                // Slow decay keeps the budget large enough for periodic large
-                // IDRs without shrinking after a burst of small P-frames.
-                self.smoothed_assembly_us = span.max(self.smoothed_assembly_us * 0.97);
-                self.update_assemble_timeout();
+
+        // One lock covers push, channel try_send (non-blocking), buffer
+        // recycling, reset and waiting_for_key. `update_assemble_timeout` and
+        // `request_keyframe` take `&mut self`, so they run after the guard drops.
+        let (delivered, rejected, waiting_for_key) = {
+            let mut depacketizer = self.depacketizer.lock().unwrap();
+            let mut frame = depacketizer.push(header, payload, now);
+            let delivered = frame.is_some();
+            let mut rejected = false;
+            if let Some(frame) = &mut frame {
+                if let Some((_, start)) = self.assembly_start.take() {
+                    let span = now.saturating_duration_since(start).as_micros() as f64;
+                    // Slow decay keeps the budget large enough for periodic large
+                    // IDRs without shrinking after a burst of small P-frames.
+                    self.smoothed_assembly_us = span.max(self.smoothed_assembly_us * 0.97);
+                }
+                let pts = frame.pts90(self.last_pts90);
+                self.last_pts90 = Some(pts);
+                // Re-encode extended PTS so downstream `Frame::pts90(previous)` recovers `pts`.
+                frame.ts16 = (pts & 0xFFFF) as u16;
+                self.frames_in_window += 1;
             }
-            let pts = frame.pts90(self.last_pts90);
-            self.last_pts90 = Some(pts);
-            // Re-encode extended PTS so downstream `Frame::pts90(previous)` recovers `pts`.
-            frame.ts16 = (pts & 0xFFFF) as u16;
-            self.frames_in_window += 1;
-        }
-        let rejected = match frame {
-            Some(frame) => self.frames.try_send(frame).is_err(),
-            None => false,
+            if let Some(frame) = frame
+                && let Err(err) = self.frames.try_send(frame)
+            {
+                rejected = true;
+                depacketizer.recycle_assembly(err.into_inner().data);
+            }
+            if rejected {
+                depacketizer.reset();
+            }
+            (delivered, rejected, depacketizer.waiting_for_key())
         };
-        if rejected {
-            self.depacketizer.lock().unwrap().reset();
+        if delivered {
+            self.update_assemble_timeout();
         }
-        if self.depacketizer.lock().unwrap().waiting_for_key() {
+        if rejected || waiting_for_key {
             self.request_keyframe();
         }
         self.poll_capture();
@@ -967,7 +980,10 @@ async fn run_udp(
             received = socket.recv_from(&mut buf) => {
                 let Ok((len, source)) = received else { continue };
                 if source.ip() == expected_source {
-                    pipeline.lock().unwrap().handle_datagram(&buf[..len], Instant::now());
+                    pipeline
+                        .lock()
+                        .unwrap()
+                        .handle_datagram(&mut buf[..len], Instant::now());
                 }
             }
             _ = ticker.tick() => pipeline.lock().unwrap().poll(Instant::now()),
@@ -1036,7 +1052,10 @@ async fn run_usb_bulk(
                 Ok::<usize, std::io::Error>(len)
             } => {
                 match result {
-                    Ok(len) => pipeline.lock().unwrap().handle_datagram(&buf[..len], Instant::now()),
+                    Ok(len) => pipeline
+                        .lock()
+                        .unwrap()
+                        .handle_datagram(&mut buf[..len], Instant::now()),
                     Err(err) => {
                         tracing::debug!(%err, "usb bulk media ended");
                         let _ = events.send(ReceiverEvent::Disconnected(
