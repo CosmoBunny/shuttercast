@@ -30,9 +30,9 @@ The first build is on the [releases page](https://github.com/shubhu121/shutterca
 The Windows zip holds `shuttercast.exe` together with the FFmpeg DLLs it
 needs. The macOS app bundle ships its own FFmpeg dylibs and is not signed, so
 the first launch takes a right-click and Open. The Linux tarball is a
-self-contained portable bundle with its own FFmpeg/runtime libraries and a
-`shuttercast` launcher — it does not depend on the distro's FFmpeg/libavutil
-version.
+self-contained portable bundle: a real ELF `shuttercast` executable with an
+`$ORIGIN/lib` RPATH and its own FFmpeg/runtime libraries in `lib/` — it does not
+depend on the distro's FFmpeg/libavutil version.
 
 ## What works today
 

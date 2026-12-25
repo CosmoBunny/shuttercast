@@ -27,7 +27,7 @@ jobs:
       - name: Install build tools and download portable FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libfontconfig1-dev
+          sudo apt-get install -y --no-install-recommends pkg-config patchelf libclang-dev libfontconfig1-dev
           curl -sSL -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
             https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-lgpl-shared-8.1.tar.xz
           mkdir -p "$RUNNER_TEMP/ffmpeg"
@@ -40,20 +40,12 @@ jobs:
       - name: Package as a self-contained Linux bundle
         run: |
           mkdir -p dist/lib
-          cp target/release/shuttercast dist/shuttercast-bin
-          cat > dist/shuttercast <<'SH'
-          #!/bin/sh
-          # Use the bundled FFmpeg/runtime libraries regardless of the distro's
-          # installed libavutil version (or whether FFmpeg is installed at all).
-          DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-          export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          exec "$DIR/shuttercast-bin" "$@"
-          SH
+          cp target/release/shuttercast dist/shuttercast
           chmod +x dist/shuttercast
           # Copy the complete non-glibc dependency closure (FFmpeg + codecs +
           # display/font libs). glibc/ld-linux stay from the target system.
           LD_LIBRARY_PATH="$FFMPEG_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            ldd dist/shuttercast-bin | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i}' | sort -u |
+            ldd dist/shuttercast | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i}' | sort -u |
             while read -r lib; do
               [ -f "$lib" ] || continue
               name=$(basename "$lib")
@@ -62,11 +54,19 @@ jobs:
               esac
               cp -L "$lib" dist/lib/
             done
-          # Verify the bundle has no unresolved shared libraries.
-          if LD_LIBRARY_PATH="dist/lib" ldd dist/shuttercast-bin | grep -q 'not found'; then
-            LD_LIBRARY_PATH="dist/lib" ldd dist/shuttercast-bin | grep 'not found'
+          # Make the real ELF binary find its bundled libraries through RPATH,
+          # with no shell wrapper and no dependency on the host libavutil.
+          patchelf --set-rpath '$ORIGIN/lib' dist/shuttercast
+          for lib in dist/lib/*.so*; do
+            patchelf --set-rpath '$ORIGIN' "$lib"
+          done
+          # Verify the bundle resolves every library from its own lib/ directory.
+          check=$(env -u LD_LIBRARY_PATH ldd dist/shuttercast)
+          if printf '%s\n' "$check" | grep -q 'not found'; then
+            printf '%s\n' "$check" | grep 'not found'
             exit 1
           fi
+          printf '%s\n' "$check" | grep -E 'libav|libsw' || true
           cp README.md LICENSE dist/
           tar -C dist -czf shuttercast-linux-x86_64.tar.gz .
       - uses: actions/upload-artifact@v4
@@ -299,7 +299,7 @@ jobs:
           - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
           - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, phone LAN IP + port card, phone-side pairing approval and live stats
           - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
-          - Linux tarball is a self-contained portable bundle (bundles its FFmpeg/runtime libraries and launcher, independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
+          - Linux tarball is a self-contained portable bundle: real ELF `shuttercast` binary with RPATH to bundled FFmpeg/runtime libraries (independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
           - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
 
           ## Tested platforms
