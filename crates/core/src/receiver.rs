@@ -45,6 +45,7 @@ const FEEDBACK_INTERVAL: Duration = Duration::from_millis(500);
 const PROBE_EVERY_TICKS: u32 = 2;
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(200);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(130);
 /// Reject probe/Pong samples and capture-derived latencies beyond 10 s as
 /// stale or from a different clock epoch / session.
 const MAX_RTT_US: u64 = 10_000_000;
@@ -245,7 +246,7 @@ impl Receiver {
             protocol: PROTOCOL_VERSION,
         };
         control::write_message(&mut writer, &Message::PairRequest(request)).await?;
-        match read_message(&mut records, &mut reader, timeout).await? {
+        match read_message(&mut records, &mut reader, APPROVAL_TIMEOUT).await? {
             Message::PairResult(result) if result.approved => {}
             Message::PairResult(result) => {
                 return Err(Error::PairingRejected(

@@ -16,6 +16,24 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 > validation. See the [roadmap](docs/ROADMAP.md) and the
 > [v2 plan](docs/V2_PLAN.md).
 
+## Download
+
+The first build is on the [releases page](https://github.com/shubhu121/shuttercast/releases/tag/v0.1.0).
+
+| Platform | File |
+| --- | --- |
+| Android, arm64 | [shuttercast-android-arm64.apk](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-android-arm64.apk) |
+| Windows x64 | [shuttercast-windows-x86_64.zip](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-windows-x86_64.zip) |
+| macOS, Apple silicon | [shuttercast-macos-arm64.dmg](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-macos-arm64.dmg) |
+| Linux x64 | [shuttercast-linux-x86_64.tar.gz](https://github.com/shubhu121/shuttercast/releases/latest/download/shuttercast-linux-x86_64.tar.gz) |
+
+The Windows zip holds `shuttercast.exe` together with the FFmpeg DLLs it
+needs. The macOS app bundle ships its own FFmpeg dylibs and is not signed, so
+the first launch takes a right-click and Open. The Linux tarball is a
+self-contained portable bundle with its own FFmpeg/runtime libraries and a
+`shuttercast` launcher — it does not depend on the distro's FFmpeg/libavutil
+version.
+
 ## What works today
 
 | Piece | State | How it was checked |
@@ -118,9 +136,14 @@ helper for its Android backend.
 
 ### Use it
 
-1. Start Shuttercast on the phone and press Start. It shows this phone's LAN IP address and port (4747) for Wi-Fi; USB works through the cached `adb` forwards.
-2. Start Shuttercast on the computer. The phone appears in the list (or connect directly to the shown IP:port).
-3. Click it and confirm the pairing code on the computer. The camera starts streaming.
+1. Start Shuttercast on the phone and press Start. It shows this phone's LAN IP
+   address and port (4747) for Wi-Fi; USB works through the cached `adb`
+   forwards.
+2. Start Shuttercast on the computer. The phone appears in the list (or connect
+   directly to the shown IP:port).
+3. Click it and confirm the pairing code on the computer. The first time a
+   computer connects, the phone asks whether to allow it; allow it there too.
+   The camera starts streaming.
 
 For USB, enable USB debugging on the phone and plug it in. The phone appears
 as a USB device when `adb` is on the PATH; the desktop caches two `adb forward`

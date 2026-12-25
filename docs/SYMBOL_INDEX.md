@@ -20,12 +20,12 @@ vcam-dal -> (no workspace deps)
 | From | To | Path |
 | --- | --- | --- |
 | `crates/android/src/bridge.rs:12` | `shuttercast_core` | `session::` |
-| `crates/android/src/phone.rs:7` | `shuttercast_core` | `DEFAULT_PORT` |
-| `crates/android/src/phone.rs:8` | `shuttercast_core` | `clock::monotonic_us` |
-| `crates/android/src/phone.rs:9` | `shuttercast_core` | `control::CameraState` |
-| `crates/android/src/phone.rs:10` | `shuttercast_core` | `sender::` |
-| `crates/android/src/phone.rs:11` | `shuttercast_core` | `session::` |
-| `crates/android/src/phone.rs:14` | `shuttercast_core` | `tls::Identity` |
+| `crates/android/src/phone.rs:10` | `shuttercast_core` | `DEFAULT_PORT` |
+| `crates/android/src/phone.rs:11` | `shuttercast_core` | `clock::monotonic_us` |
+| `crates/android/src/phone.rs:12` | `shuttercast_core` | `control::` |
+| `crates/android/src/phone.rs:13` | `shuttercast_core` | `sender::` |
+| `crates/android/src/phone.rs:14` | `shuttercast_core` | `session::` |
+| `crates/android/src/phone.rs:17` | `shuttercast_core` | `tls::Identity` |
 | `crates/core/tests/session.rs:6` | `shuttercast_core` | `PROTOCOL_VERSION` |
 | `crates/core/tests/session.rs:7` | `shuttercast_core` | `control::` |
 | `crates/core/tests/session.rs:11` | `shuttercast_core` | `crypto::` |
@@ -65,7 +65,7 @@ vcam-dal -> (no workspace deps)
 
 ## Symbols by subsystem
 
-### core (471 anchors)
+### core (474 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -290,73 +290,74 @@ vcam-dal -> (no workspace deps)
 | `crates/core/src/receiver.rs:45` | const | `PROBE_EVERY_TICKS` |
 | `crates/core/src/receiver.rs:46` | const | `PUBLISH_INTERVAL` |
 | `crates/core/src/receiver.rs:47` | const | `CLOSE_TIMEOUT` |
-| `crates/core/src/receiver.rs:50` | const | `MAX_RTT_US` |
-| `crates/core/src/receiver.rs:51` | const | `MAX_LATENCY_US` |
-| `crates/core/src/receiver.rs:53` | const | `MAX_WIRE_PACKET` |
-| `crates/core/src/receiver.rs:55` | trait | pub `TrustStore` |
-| `crates/core/src/receiver.rs:56` | fn | `pinned_fingerprint` |
-| `crates/core/src/receiver.rs:57` | fn | `pin` |
-| `crates/core/src/receiver.rs:59` | fn | `pin_with_name` |
-| `crates/core/src/receiver.rs:65` | struct | pub `MemoryTrustStore` |
-| `crates/core/src/receiver.rs:67` | impl | `TrustStore` |
-| `crates/core/src/receiver.rs:68` | fn | `pinned_fingerprint` |
-| `crates/core/src/receiver.rs:72` | fn | `pin` |
-| `crates/core/src/receiver.rs:80` | struct | pub `ReceiverConfig` |
-| `crates/core/src/receiver.rs:86` | struct | pub `ConnectOptions` |
-| `crates/core/src/receiver.rs:98` | enum | pub `PairingDecision` |
-| `crates/core/src/receiver.rs:104` | enum | pub `ReceiverEvent` |
-| `crates/core/src/receiver.rs:114` | struct | pub `ReceiverStats` |
-| `crates/core/src/receiver.rs:130` | struct | pub `DecodeTimeReporter` |
-| `crates/core/src/receiver.rs:132` | impl | `DecodeTimeReporter` |
-| `crates/core/src/receiver.rs:133` | fn | pub `report` |
-| `crates/core/src/receiver.rs:139` | struct | pub `Commands` |
-| `crates/core/src/receiver.rs:141` | impl | `Commands` |
-| `crates/core/src/receiver.rs:142` | fn | pub `send` |
-| `crates/core/src/receiver.rs:148` | struct | `Keys` |
-| `crates/core/src/receiver.rs:154` | struct | pub `Receiver` |
-| `crates/core/src/receiver.rs:166` | impl | `Receiver` |
-| `crates/core/src/receiver.rs:167` | fn | pub `connect` |
-| `crates/core/src/receiver.rs:420` | fn | pub `hello` |
-| `crates/core/src/receiver.rs:426` | fn | pub `media_port` |
-| `crates/core/src/receiver.rs:430` | fn | pub `take_frames` |
-| `crates/core/src/receiver.rs:434` | fn | pub `take_events` |
-| `crates/core/src/receiver.rs:438` | fn | pub `send` |
-| `crates/core/src/receiver.rs:442` | fn | pub `request_keyframe` |
-| `crates/core/src/receiver.rs:446` | fn | pub `set_camera` |
-| `crates/core/src/receiver.rs:452` | fn | pub `set_torch` |
-| `crates/core/src/receiver.rs:456` | fn | pub `set_zoom` |
-| `crates/core/src/receiver.rs:460` | fn | pub `set_mirror` |
-| `crates/core/src/receiver.rs:464` | fn | pub `set_rotation` |
-| `crates/core/src/receiver.rs:468` | fn | pub `stats` |
-| `crates/core/src/receiver.rs:479` | fn | pub `report_decode_time` |
-| `crates/core/src/receiver.rs:483` | fn | pub `decode_time_reporter` |
-| `crates/core/src/receiver.rs:487` | fn | pub `commands` |
-| `crates/core/src/receiver.rs:491` | fn | pub `close` |
-| `crates/core/src/receiver.rs:496` | impl | `Drop` |
-| `crates/core/src/receiver.rs:497` | fn | `drop` |
-| `crates/core/src/receiver.rs:502` | fn | `read_message` |
-| `crates/core/src/receiver.rs:515` | struct | `Pipeline` |
-| `crates/core/src/receiver.rs:555` | impl | `Pipeline` |
-| `crates/core/src/receiver.rs:557` | fn | `new` |
-| `crates/core/src/receiver.rs:603` | fn | `handle_datagram` |
-| `crates/core/src/receiver.rs:638` | fn | `handle_record` |
-| `crates/core/src/receiver.rs:665` | fn | `handle_video` |
-| `crates/core/src/receiver.rs:711` | fn | `handle_probe` |
-| `crates/core/src/receiver.rs:752` | fn | `handle_pong` |
-| `crates/core/src/receiver.rs:772` | fn | `measure_clock` |
-| `crates/core/src/receiver.rs:791` | fn | `poll_capture` |
-| `crates/core/src/receiver.rs:802` | fn | `capture_arrived` |
-| `crates/core/src/receiver.rs:819` | fn | `update_latency` |
-| `crates/core/src/receiver.rs:855` | fn | `reset_clock` |
-| `crates/core/src/receiver.rs:866` | fn | `update_assemble_timeout` |
-| `crates/core/src/receiver.rs:880` | fn | `request_keyframe` |
-| `crates/core/src/receiver.rs:893` | fn | `poll` |
-| `crates/core/src/receiver.rs:901` | fn | `publish` |
-| `crates/core/src/receiver.rs:928` | fn | `run_writer` |
-| `crates/core/src/receiver.rs:955` | fn | `run_udp` |
-| `crates/core/src/receiver.rs:978` | fn | `run_usb_bulk` |
-| `crates/core/src/receiver.rs:1055` | fn | `run_feedback` |
-| `crates/core/src/receiver.rs:1134` | fn | `run_control` |
+| `crates/core/src/receiver.rs:48` | const | `APPROVAL_TIMEOUT` |
+| `crates/core/src/receiver.rs:51` | const | `MAX_RTT_US` |
+| `crates/core/src/receiver.rs:52` | const | `MAX_LATENCY_US` |
+| `crates/core/src/receiver.rs:54` | const | `MAX_WIRE_PACKET` |
+| `crates/core/src/receiver.rs:56` | trait | pub `TrustStore` |
+| `crates/core/src/receiver.rs:57` | fn | `pinned_fingerprint` |
+| `crates/core/src/receiver.rs:58` | fn | `pin` |
+| `crates/core/src/receiver.rs:60` | fn | `pin_with_name` |
+| `crates/core/src/receiver.rs:66` | struct | pub `MemoryTrustStore` |
+| `crates/core/src/receiver.rs:68` | impl | `TrustStore` |
+| `crates/core/src/receiver.rs:69` | fn | `pinned_fingerprint` |
+| `crates/core/src/receiver.rs:73` | fn | `pin` |
+| `crates/core/src/receiver.rs:81` | struct | pub `ReceiverConfig` |
+| `crates/core/src/receiver.rs:87` | struct | pub `ConnectOptions` |
+| `crates/core/src/receiver.rs:99` | enum | pub `PairingDecision` |
+| `crates/core/src/receiver.rs:105` | enum | pub `ReceiverEvent` |
+| `crates/core/src/receiver.rs:115` | struct | pub `ReceiverStats` |
+| `crates/core/src/receiver.rs:131` | struct | pub `DecodeTimeReporter` |
+| `crates/core/src/receiver.rs:133` | impl | `DecodeTimeReporter` |
+| `crates/core/src/receiver.rs:134` | fn | pub `report` |
+| `crates/core/src/receiver.rs:140` | struct | pub `Commands` |
+| `crates/core/src/receiver.rs:142` | impl | `Commands` |
+| `crates/core/src/receiver.rs:143` | fn | pub `send` |
+| `crates/core/src/receiver.rs:149` | struct | `Keys` |
+| `crates/core/src/receiver.rs:155` | struct | pub `Receiver` |
+| `crates/core/src/receiver.rs:167` | impl | `Receiver` |
+| `crates/core/src/receiver.rs:168` | fn | pub `connect` |
+| `crates/core/src/receiver.rs:421` | fn | pub `hello` |
+| `crates/core/src/receiver.rs:427` | fn | pub `media_port` |
+| `crates/core/src/receiver.rs:431` | fn | pub `take_frames` |
+| `crates/core/src/receiver.rs:435` | fn | pub `take_events` |
+| `crates/core/src/receiver.rs:439` | fn | pub `send` |
+| `crates/core/src/receiver.rs:443` | fn | pub `request_keyframe` |
+| `crates/core/src/receiver.rs:447` | fn | pub `set_camera` |
+| `crates/core/src/receiver.rs:453` | fn | pub `set_torch` |
+| `crates/core/src/receiver.rs:457` | fn | pub `set_zoom` |
+| `crates/core/src/receiver.rs:461` | fn | pub `set_mirror` |
+| `crates/core/src/receiver.rs:465` | fn | pub `set_rotation` |
+| `crates/core/src/receiver.rs:469` | fn | pub `stats` |
+| `crates/core/src/receiver.rs:480` | fn | pub `report_decode_time` |
+| `crates/core/src/receiver.rs:484` | fn | pub `decode_time_reporter` |
+| `crates/core/src/receiver.rs:488` | fn | pub `commands` |
+| `crates/core/src/receiver.rs:492` | fn | pub `close` |
+| `crates/core/src/receiver.rs:497` | impl | `Drop` |
+| `crates/core/src/receiver.rs:498` | fn | `drop` |
+| `crates/core/src/receiver.rs:503` | fn | `read_message` |
+| `crates/core/src/receiver.rs:516` | struct | `Pipeline` |
+| `crates/core/src/receiver.rs:556` | impl | `Pipeline` |
+| `crates/core/src/receiver.rs:558` | fn | `new` |
+| `crates/core/src/receiver.rs:604` | fn | `handle_datagram` |
+| `crates/core/src/receiver.rs:639` | fn | `handle_record` |
+| `crates/core/src/receiver.rs:666` | fn | `handle_video` |
+| `crates/core/src/receiver.rs:712` | fn | `handle_probe` |
+| `crates/core/src/receiver.rs:753` | fn | `handle_pong` |
+| `crates/core/src/receiver.rs:773` | fn | `measure_clock` |
+| `crates/core/src/receiver.rs:792` | fn | `poll_capture` |
+| `crates/core/src/receiver.rs:803` | fn | `capture_arrived` |
+| `crates/core/src/receiver.rs:820` | fn | `update_latency` |
+| `crates/core/src/receiver.rs:856` | fn | `reset_clock` |
+| `crates/core/src/receiver.rs:867` | fn | `update_assemble_timeout` |
+| `crates/core/src/receiver.rs:881` | fn | `request_keyframe` |
+| `crates/core/src/receiver.rs:894` | fn | `poll` |
+| `crates/core/src/receiver.rs:902` | fn | `publish` |
+| `crates/core/src/receiver.rs:929` | fn | `run_writer` |
+| `crates/core/src/receiver.rs:956` | fn | `run_udp` |
+| `crates/core/src/receiver.rs:979` | fn | `run_usb_bulk` |
+| `crates/core/src/receiver.rs:1056` | fn | `run_feedback` |
+| `crates/core/src/receiver.rs:1135` | fn | `run_control` |
 | `crates/core/src/sender.rs:40` | const | `IDLE_TIMEOUT` |
 | `crates/core/src/sender.rs:41` | const | `HANDSHAKE_TIMEOUT` |
 | `crates/core/src/sender.rs:42` | const | `MAX_QUEUED_FRAMES` |
@@ -378,71 +379,71 @@ vcam-dal -> (no workspace deps)
 | `crates/core/src/sender.rs:88` | enum | pub `ApprovalPolicy` |
 | `crates/core/src/sender.rs:93` | struct | pub `SenderConfig` |
 | `crates/core/src/sender.rs:111` | enum | pub `SenderEvent` |
-| `crates/core/src/sender.rs:125` | struct | `MediaFrame` |
-| `crates/core/src/sender.rs:135` | struct | `MediaChannel` |
-| `crates/core/src/sender.rs:141` | impl | `MediaChannel` |
-| `crates/core/src/sender.rs:142` | fn | `new` |
-| `crates/core/src/sender.rs:150` | fn | `push` |
-| `crates/core/src/sender.rs:162` | fn | `next` |
-| `crates/core/src/sender.rs:174` | struct | `Counters` |
-| `crates/core/src/sender.rs:179` | struct | `Shared` |
-| `crates/core/src/sender.rs:197` | impl | `Shared` |
-| `crates/core/src/sender.rs:198` | fn | `emit` |
-| `crates/core/src/sender.rs:202` | fn | `record_drop` |
-| `crates/core/src/sender.rs:207` | fn | `hello` |
-| `crates/core/src/sender.rs:221` | fn | `end_session` |
-| `crates/core/src/sender.rs:229` | fn | `end_session_for` |
-| `crates/core/src/sender.rs:244` | struct | `EndSessionOnDrop` |
-| `crates/core/src/sender.rs:246` | impl | `Drop` |
-| `crates/core/src/sender.rs:247` | fn | `drop` |
-| `crates/core/src/sender.rs:254` | struct | `MediaKeys` |
-| `crates/core/src/sender.rs:260` | type | `Writer` |
-| `crates/core/src/sender.rs:262` | struct | `Session` |
-| `crates/core/src/sender.rs:268` | impl | `Session` |
-| `crates/core/src/sender.rs:269` | fn | `stop` |
-| `crates/core/src/sender.rs:274` | fn | `on_feedback` |
-| `crates/core/src/sender.rs:281` | impl | `Drop` |
-| `crates/core/src/sender.rs:282` | fn | `drop` |
-| `crates/core/src/sender.rs:289` | struct | `ConnectionGuard` |
-| `crates/core/src/sender.rs:296` | impl | `Drop` |
-| `crates/core/src/sender.rs:297` | fn | `drop` |
-| `crates/core/src/sender.rs:315` | struct | `ConnectionSlot` |
-| `crates/core/src/sender.rs:317` | impl | `Drop` |
-| `crates/core/src/sender.rs:318` | fn | `drop` |
-| `crates/core/src/sender.rs:323` | struct | pub `Sender` |
-| `crates/core/src/sender.rs:330` | impl | `Sender` |
-| `crates/core/src/sender.rs:331` | fn | pub `start` |
-| `crates/core/src/sender.rs:392` | fn | pub `local_addr` |
-| `crates/core/src/sender.rs:396` | fn | pub `fingerprint` |
-| `crates/core/src/sender.rs:400` | fn | pub `pairing_code` |
-| `crates/core/src/sender.rs:406` | fn | pub `media_port` |
-| `crates/core/src/sender.rs:410` | fn | pub `take_events` |
-| `crates/core/src/sender.rs:414` | fn | pub `is_streaming` |
-| `crates/core/src/sender.rs:418` | fn | pub `set_codec_config` |
-| `crates/core/src/sender.rs:424` | fn | pub `send_camera_state` |
-| `crates/core/src/sender.rs:431` | fn | pub `push_video` |
-| `crates/core/src/sender.rs:491` | fn | pub `push_audio` |
-| `crates/core/src/sender.rs:495` | fn | pub `stop` |
-| `crates/core/src/sender.rs:502` | impl | `Drop` |
-| `crates/core/src/sender.rs:503` | fn | `drop` |
-| `crates/core/src/sender.rs:508` | fn | `accept_loop` |
-| `crates/core/src/sender.rs:553` | fn | `send` |
-| `crates/core/src/sender.rs:558` | fn | `serve` |
-| `crates/core/src/sender.rs:645` | fn | `handle` |
-| `crates/core/src/sender.rs:771` | fn | `start_session` |
-| `crates/core/src/sender.rs:888` | fn | `supervise` |
-| `crates/core/src/sender.rs:898` | fn | `usb_seq_ceiling` |
-| `crates/core/src/sender.rs:907` | fn | `seq_exhausted` |
-| `crates/core/src/sender.rs:914` | struct | `UsbBatch` |
-| `crates/core/src/sender.rs:919` | impl | `UsbBatch` |
-| `crates/core/src/sender.rs:920` | fn | `new` |
-| `crates/core/src/sender.rs:927` | fn | `push` |
-| `crates/core/src/sender.rs:939` | fn | `is_empty` |
-| `crates/core/src/sender.rs:943` | fn | `flush` |
-| `crates/core/src/sender.rs:975` | fn | `run_udp_media` |
-| `crates/core/src/sender.rs:1106` | fn | `run_usb_media` |
-| `crates/core/src/sender.rs:1203` | fn | `run_tcp_media` |
-| `crates/core/src/sender.rs:1276` | fn | `take_stats` |
+| `crates/core/src/sender.rs:128` | struct | `MediaFrame` |
+| `crates/core/src/sender.rs:138` | struct | `MediaChannel` |
+| `crates/core/src/sender.rs:144` | impl | `MediaChannel` |
+| `crates/core/src/sender.rs:145` | fn | `new` |
+| `crates/core/src/sender.rs:153` | fn | `push` |
+| `crates/core/src/sender.rs:165` | fn | `next` |
+| `crates/core/src/sender.rs:177` | struct | `Counters` |
+| `crates/core/src/sender.rs:182` | struct | `Shared` |
+| `crates/core/src/sender.rs:200` | impl | `Shared` |
+| `crates/core/src/sender.rs:201` | fn | `emit` |
+| `crates/core/src/sender.rs:205` | fn | `record_drop` |
+| `crates/core/src/sender.rs:210` | fn | `hello` |
+| `crates/core/src/sender.rs:224` | fn | `end_session` |
+| `crates/core/src/sender.rs:232` | fn | `end_session_for` |
+| `crates/core/src/sender.rs:247` | struct | `EndSessionOnDrop` |
+| `crates/core/src/sender.rs:249` | impl | `Drop` |
+| `crates/core/src/sender.rs:250` | fn | `drop` |
+| `crates/core/src/sender.rs:257` | struct | `MediaKeys` |
+| `crates/core/src/sender.rs:263` | type | `Writer` |
+| `crates/core/src/sender.rs:265` | struct | `Session` |
+| `crates/core/src/sender.rs:271` | impl | `Session` |
+| `crates/core/src/sender.rs:272` | fn | `stop` |
+| `crates/core/src/sender.rs:277` | fn | `on_feedback` |
+| `crates/core/src/sender.rs:284` | impl | `Drop` |
+| `crates/core/src/sender.rs:285` | fn | `drop` |
+| `crates/core/src/sender.rs:292` | struct | `ConnectionGuard` |
+| `crates/core/src/sender.rs:299` | impl | `Drop` |
+| `crates/core/src/sender.rs:300` | fn | `drop` |
+| `crates/core/src/sender.rs:318` | struct | `ConnectionSlot` |
+| `crates/core/src/sender.rs:320` | impl | `Drop` |
+| `crates/core/src/sender.rs:321` | fn | `drop` |
+| `crates/core/src/sender.rs:326` | struct | pub `Sender` |
+| `crates/core/src/sender.rs:333` | impl | `Sender` |
+| `crates/core/src/sender.rs:334` | fn | pub `start` |
+| `crates/core/src/sender.rs:395` | fn | pub `local_addr` |
+| `crates/core/src/sender.rs:399` | fn | pub `fingerprint` |
+| `crates/core/src/sender.rs:403` | fn | pub `pairing_code` |
+| `crates/core/src/sender.rs:409` | fn | pub `media_port` |
+| `crates/core/src/sender.rs:413` | fn | pub `take_events` |
+| `crates/core/src/sender.rs:417` | fn | pub `is_streaming` |
+| `crates/core/src/sender.rs:421` | fn | pub `set_codec_config` |
+| `crates/core/src/sender.rs:427` | fn | pub `send_camera_state` |
+| `crates/core/src/sender.rs:434` | fn | pub `push_video` |
+| `crates/core/src/sender.rs:494` | fn | pub `push_audio` |
+| `crates/core/src/sender.rs:498` | fn | pub `stop` |
+| `crates/core/src/sender.rs:505` | impl | `Drop` |
+| `crates/core/src/sender.rs:506` | fn | `drop` |
+| `crates/core/src/sender.rs:511` | fn | `accept_loop` |
+| `crates/core/src/sender.rs:556` | fn | `send` |
+| `crates/core/src/sender.rs:561` | fn | `serve` |
+| `crates/core/src/sender.rs:648` | fn | `handle` |
+| `crates/core/src/sender.rs:775` | fn | `start_session` |
+| `crates/core/src/sender.rs:892` | fn | `supervise` |
+| `crates/core/src/sender.rs:902` | fn | `usb_seq_ceiling` |
+| `crates/core/src/sender.rs:911` | fn | `seq_exhausted` |
+| `crates/core/src/sender.rs:918` | struct | `UsbBatch` |
+| `crates/core/src/sender.rs:923` | impl | `UsbBatch` |
+| `crates/core/src/sender.rs:924` | fn | `new` |
+| `crates/core/src/sender.rs:931` | fn | `push` |
+| `crates/core/src/sender.rs:943` | fn | `is_empty` |
+| `crates/core/src/sender.rs:947` | fn | `flush` |
+| `crates/core/src/sender.rs:979` | fn | `run_udp_media` |
+| `crates/core/src/sender.rs:1110` | fn | `run_usb_media` |
+| `crates/core/src/sender.rs:1207` | fn | `run_tcp_media` |
+| `crates/core/src/sender.rs:1280` | fn | `take_stats` |
 | `crates/core/src/session.rs:7` | enum | pub `VideoCodec` |
 | `crates/core/src/session.rs:14` | impl | `VideoCodec` |
 | `crates/core/src/session.rs:15` | fn | pub `as_str` |
@@ -540,6 +541,8 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs:1453` | fn | `discont_flag_survives_reassembly` |
 | `crates/core/tests/session.rs:1521` | fn | `audio_config_is_rejected_cleanly` |
 | `crates/core/tests/session.rs:1588` | fn | `stats_report_drops_for_udp_and_usb` |
+| `crates/core/tests/session.rs:1641` | fn | `a_new_client_is_approved_by_the_asker_once` |
+| `crates/core/tests/session.rs:1682` | fn | `a_declined_client_is_asked_again_next_time` |
 
 ### codec (91 anchors)
 
@@ -1100,26 +1103,26 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/src/app.rs:403` | fn | `refresh_paired` |
 | `crates/desktop/src/app.rs:417` | fn | `refresh_devices` |
 | `crates/desktop/src/app.rs:480` | fn | `connect` |
-| `crates/desktop/src/app.rs:518` | fn | `establish_target` |
-| `crates/desktop/src/app.rs:561` | fn | `establish` |
-| `crates/desktop/src/app.rs:762` | fn | `teardown` |
-| `crates/desktop/src/app.rs:791` | fn | `decide` |
-| `crates/desktop/src/app.rs:798` | fn | `toggle_video` |
-| `crates/desktop/src/app.rs:808` | fn | `frame_tick` |
-| `crates/desktop/src/app.rs:837` | fn | `stats_tick` |
-| `crates/desktop/src/app.rs:907` | fn | `settings_changed` |
-| `crates/desktop/src/app.rs:964` | fn | `camera_changed` |
-| `crates/desktop/src/app.rs:997` | fn | `apply_camera_state` |
-| `crates/desktop/src/app.rs:1039` | fn | `torch_changed` |
-| `crates/desktop/src/app.rs:1051` | fn | `mirror_changed` |
-| `crates/desktop/src/app.rs:1059` | fn | `rotate` |
-| `crates/desktop/src/app.rs:1066` | fn | `zoom_changed` |
-| `crates/desktop/src/app.rs:1079` | fn | `forget_requested` |
-| `crates/desktop/src/app.rs:1095` | fn | `forget_confirmed` |
-| `crates/desktop/src/app.rs:1104` | fn | `auto_connect_changed` |
-| `crates/desktop/src/app.rs:1111` | fn | `copy_diagnostics` |
-| `crates/desktop/src/app.rs:1126` | mod | `tests` |
-| `crates/desktop/src/app.rs:1130` | fn | `pairing_wait_is_bounded_and_returns_decision` |
+| `crates/desktop/src/app.rs:526` | fn | `establish_target` |
+| `crates/desktop/src/app.rs:569` | fn | `establish` |
+| `crates/desktop/src/app.rs:770` | fn | `teardown` |
+| `crates/desktop/src/app.rs:799` | fn | `decide` |
+| `crates/desktop/src/app.rs:806` | fn | `toggle_video` |
+| `crates/desktop/src/app.rs:816` | fn | `frame_tick` |
+| `crates/desktop/src/app.rs:845` | fn | `stats_tick` |
+| `crates/desktop/src/app.rs:915` | fn | `settings_changed` |
+| `crates/desktop/src/app.rs:972` | fn | `camera_changed` |
+| `crates/desktop/src/app.rs:1005` | fn | `apply_camera_state` |
+| `crates/desktop/src/app.rs:1047` | fn | `torch_changed` |
+| `crates/desktop/src/app.rs:1059` | fn | `mirror_changed` |
+| `crates/desktop/src/app.rs:1067` | fn | `rotate` |
+| `crates/desktop/src/app.rs:1074` | fn | `zoom_changed` |
+| `crates/desktop/src/app.rs:1087` | fn | `forget_requested` |
+| `crates/desktop/src/app.rs:1103` | fn | `forget_confirmed` |
+| `crates/desktop/src/app.rs:1112` | fn | `auto_connect_changed` |
+| `crates/desktop/src/app.rs:1119` | fn | `copy_diagnostics` |
+| `crates/desktop/src/app.rs:1134` | mod | `tests` |
+| `crates/desktop/src/app.rs:1138` | fn | `pairing_wait_is_bounded_and_returns_decision` |
 | `crates/desktop/src/config.rs:12` | const | pub `BITRATES` |
 | `crates/desktop/src/config.rs:16` | struct | pub `Config` |
 | `crates/desktop/src/config.rs:32` | impl | `Default` |
@@ -1383,7 +1386,7 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/ui/app.slint:176` | callback | `about` |
 | `crates/desktop/ui/app.slint:177` | callback | `about` |
 
-### android (362 anchors)
+### android (411 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -1696,59 +1699,108 @@ vcam-dal -> (no workspace deps)
 | `crates/android/src/lib.rs:126` | const | `FNV_OFFSET_BASIS_64` |
 | `crates/android/src/lib.rs:127` | const | `FNV_PRIME_64` |
 | `crates/android/src/lib.rs:140` | fn | `android_main` |
-| `crates/android/src/phone.rs:21` | struct | pub `StartConfig` |
-| `crates/android/src/phone.rs:29` | struct | `Settings` |
-| `crates/android/src/phone.rs:34` | struct | `Phone` |
-| `crates/android/src/phone.rs:46` | static | `PHONE` |
-| `crates/android/src/phone.rs:49` | static | `INITIAL_CAMERAS` |
-| `crates/android/src/phone.rs:51` | struct | `FileClients` |
-| `crates/android/src/phone.rs:56` | impl | `FileClients` |
-| `crates/android/src/phone.rs:57` | fn | `load` |
-| `crates/android/src/phone.rs:72` | impl | `ClientApproval` |
-| `crates/android/src/phone.rs:73` | fn | `is_approved` |
-| `crates/android/src/phone.rs:77` | fn | `approve` |
-| `crates/android/src/phone.rs:86` | fn | `identity_at` |
-| `crates/android/src/phone.rs:100` | fn | `phone` |
-| `crates/android/src/phone.rs:133` | fn | pub `start` |
-| `crates/android/src/phone.rs:165` | fn | pub `set_cameras` |
-| `crates/android/src/phone.rs:211` | fn | pub `set_codec_config` |
-| `crates/android/src/phone.rs:226` | fn | pub `push_video` |
-| `crates/android/src/phone.rs:237` | fn | pub `report_error` |
-| `crates/android/src/phone.rs:249` | fn | pub `report_permission_result` |
-| `crates/android/src/phone.rs:262` | fn | pub `run_ui` |
-| `crates/android/src/phone.rs:319` | impl | `Phone` |
-| `crates/android/src/phone.rs:320` | fn | `update` |
-| `crates/android/src/phone.rs:331` | fn | `camera` |
-| `crates/android/src/phone.rs:336` | fn | `broadcast_state` |
-| `crates/android/src/phone.rs:348` | fn | `serve` |
-| `crates/android/src/phone.rs:353` | fn | `serve_locked` |
-| `crates/android/src/phone.rs:399` | fn | `restart_sender` |
-| `crates/android/src/phone.rs:417` | fn | `events` |
-| `crates/android/src/phone.rs:512` | fn | `stream_parameters` |
-| `crates/android/src/phone.rs:526` | fn | `restart_camera` |
-| `crates/android/src/phone.rs:538` | fn | `settings_changed` |
-| `crates/android/src/phone.rs:565` | fn | `shutdown` |
-| `crates/android/src/phone.rs:582` | fn | `hex` |
-| `crates/android/ui/app.slint:1` | component | `Pill` |
-| `crates/android/ui/app.slint:2` | in | `property` |
-| `crates/android/ui/app.slint:3` | in | `property` |
-| `crates/android/ui/app.slint:4` | in | `property` |
-| `crates/android/ui/app.slint:5` | callback | `clicked` |
-| `crates/android/ui/app.slint:25` | component | `Choice` |
-| `crates/android/ui/app.slint:26` | in | `property` |
-| `crates/android/ui/app.slint:27` | in-out | `property` |
-| `crates/android/ui/app.slint:28` | callback | `changed` |
-| `crates/android/ui/app.slint:58` | component | `FieldLabel` |
-| `crates/android/ui/app.slint:63` | export component | `AppWindow` |
-| `crates/android/ui/app.slint:69` | in-out | `property` |
-| `crates/android/ui/app.slint:70` | in-out | `property` |
-| `crates/android/ui/app.slint:71` | in-out | `property` |
-| `crates/android/ui/app.slint:72` | in-out | `property` |
-| `crates/android/ui/app.slint:73` | in-out | `property` |
-| `crates/android/ui/app.slint:74` | in-out | `property` |
-| `crates/android/ui/app.slint:75` | in-out | `property` |
-| `crates/android/ui/app.slint:77` | callback | `toggle` |
-| `crates/android/ui/app.slint:78` | callback | `settings` |
+| `crates/android/src/phone.rs:24` | const | `DECISION_TIMEOUT` |
+| `crates/android/src/phone.rs:25` | const | `NAME_LIMIT` |
+| `crates/android/src/phone.rs:27` | struct | pub `StartConfig` |
+| `crates/android/src/phone.rs:35` | struct | `Settings` |
+| `crates/android/src/phone.rs:40` | struct | `FileClients` |
+| `crates/android/src/phone.rs:45` | impl | `FileClients` |
+| `crates/android/src/phone.rs:46` | fn | `load` |
+| `crates/android/src/phone.rs:58` | fn | `list` |
+| `crates/android/src/phone.rs:64` | fn | `remember` |
+| `crates/android/src/phone.rs:82` | fn | `forget` |
+| `crates/android/src/phone.rs:91` | fn | `save` |
+| `crates/android/src/phone.rs:103` | impl | `ClientApproval` |
+| `crates/android/src/phone.rs:104` | fn | `is_approved` |
+| `crates/android/src/phone.rs:114` | fn | `approve` |
+| `crates/android/src/phone.rs:119` | fn | `parse_client` |
+| `crates/android/src/phone.rs:128` | fn | `valid_id` |
+| `crates/android/src/phone.rs:132` | fn | `clean_name` |
+| `crates/android/src/phone.rs:146` | struct | `Pending` |
+| `crates/android/src/phone.rs:153` | struct | `Prompts` |
+| `crates/android/src/phone.rs:158` | impl | `Prompts` |
+| `crates/android/src/phone.rs:159` | fn | `ask` |
+| `crates/android/src/phone.rs:170` | fn | `drop_expired` |
+| `crates/android/src/phone.rs:177` | fn | `next` |
+| `crates/android/src/phone.rs:185` | fn | `resolve` |
+| `crates/android/src/phone.rs:193` | fn | `clear` |
+| `crates/android/src/phone.rs:198` | fn | `decide` |
+| `crates/android/src/phone.rs:202` | struct | `Phone` |
+| `crates/android/src/phone.rs:220` | static | `PHONE` |
+| `crates/android/src/phone.rs:223` | static | `INITIAL_CAMERAS` |
+| `crates/android/src/phone.rs:225` | fn | `identity_at` |
+| `crates/android/src/phone.rs:239` | fn | `phone` |
+| `crates/android/src/phone.rs:278` | fn | pub `start` |
+| `crates/android/src/phone.rs:297` | fn | pub `set_cameras` |
+| `crates/android/src/phone.rs:343` | fn | pub `set_codec_config` |
+| `crates/android/src/phone.rs:358` | fn | pub `push_video` |
+| `crates/android/src/phone.rs:376` | fn | pub `report_error` |
+| `crates/android/src/phone.rs:388` | fn | pub `report_permission_result` |
+| `crates/android/src/phone.rs:401` | fn | pub `run_ui` |
+| `crates/android/src/phone.rs:472` | fn | `summary` |
+| `crates/android/src/phone.rs:479` | impl | `Phone` |
+| `crates/android/src/phone.rs:480` | fn | `update` |
+| `crates/android/src/phone.rs:491` | fn | `camera` |
+| `crates/android/src/phone.rs:496` | fn | `broadcast_state` |
+| `crates/android/src/phone.rs:508` | fn | `refresh_clients` |
+| `crates/android/src/phone.rs:521` | fn | `show_prompt` |
+| `crates/android/src/phone.rs:542` | fn | `resolve_prompt` |
+| `crates/android/src/phone.rs:547` | fn | `forget` |
+| `crates/android/src/phone.rs:552` | fn | `torch_changed` |
+| `crates/android/src/phone.rs:559` | fn | `serve` |
+| `crates/android/src/phone.rs:564` | fn | `serve_locked` |
+| `crates/android/src/phone.rs:617` | fn | `restart_sender` |
+| `crates/android/src/phone.rs:635` | fn | `events` |
+| `crates/android/src/phone.rs:749` | fn | `spawn_live_stats` |
+| `crates/android/src/phone.rs:778` | fn | `stream_parameters` |
+| `crates/android/src/phone.rs:792` | fn | `restart_camera` |
+| `crates/android/src/phone.rs:804` | fn | `settings_changed` |
+| `crates/android/src/phone.rs:831` | fn | `shutdown` |
+| `crates/android/src/phone.rs:854` | fn | `hex` |
+| `crates/android/src/phone.rs:859` | mod | `tests` |
+| `crates/android/src/phone.rs:862` | fn | `temp_dir` |
+| `crates/android/src/phone.rs:871` | fn | `computers_are_remembered_with_their_names` |
+| `crates/android/src/phone.rs:898` | fn | `old_lists_without_names_still_load` |
+| `crates/android/src/phone.rs:910` | fn | `strange_ids_are_never_stored` |
+| `crates/android/src/phone.rs:921` | fn | `names_are_bounded_and_cleaned` |
+| `crates/android/src/phone.rs:928` | fn | `prompts_are_answered_in_order` |
+| `crates/android/src/phone.rs:943` | fn | `an_unanswered_prompt_is_denied` |
+| `crates/android/src/phone.rs:955` | fn | `a_connection_task_can_wait_for_the_answer` |
+| `crates/android/ui/app.slint:6` | component | `Pill` |
+| `crates/android/ui/app.slint:7` | in | `property` |
+| `crates/android/ui/app.slint:8` | in | `property` |
+| `crates/android/ui/app.slint:9` | in | `property` |
+| `crates/android/ui/app.slint:10` | callback | `clicked` |
+| `crates/android/ui/app.slint:30` | component | `SmallPill` |
+| `crates/android/ui/app.slint:31` | in | `property` |
+| `crates/android/ui/app.slint:32` | callback | `clicked` |
+| `crates/android/ui/app.slint:52` | component | `Choice` |
+| `crates/android/ui/app.slint:53` | in | `property` |
+| `crates/android/ui/app.slint:54` | in-out | `property` |
+| `crates/android/ui/app.slint:55` | callback | `changed` |
+| `crates/android/ui/app.slint:85` | component | `FieldLabel` |
+| `crates/android/ui/app.slint:90` | export component | `AppWindow` |
+| `crates/android/ui/app.slint:96` | in-out | `property` |
+| `crates/android/ui/app.slint:97` | in-out | `property` |
+| `crates/android/ui/app.slint:98` | in-out | `property` |
+| `crates/android/ui/app.slint:99` | in-out | `property` |
+| `crates/android/ui/app.slint:100` | in-out | `property` |
+| `crates/android/ui/app.slint:101` | in-out | `property` |
+| `crates/android/ui/app.slint:102` | in-out | `property` |
+| `crates/android/ui/app.slint:103` | in-out | `property` |
+| `crates/android/ui/app.slint:104` | in-out | `property` |
+| `crates/android/ui/app.slint:105` | in-out | `property` |
+| `crates/android/ui/app.slint:106` | in-out | `property` |
+| `crates/android/ui/app.slint:107` | in-out | `property` |
+| `crates/android/ui/app.slint:108` | in-out | `property` |
+| `crates/android/ui/app.slint:109` | in-out | `property` |
+| `crates/android/ui/app.slint:110` | in-out | `property` |
+| `crates/android/ui/app.slint:112` | callback | `toggle` |
+| `crates/android/ui/app.slint:113` | callback | `settings` |
+| `crates/android/ui/app.slint:114` | callback | `torch` |
+| `crates/android/ui/app.slint:115` | callback | `forget` |
+| `crates/android/ui/app.slint:116` | callback | `prompt` |
+| `crates/android/ui/app.slint:117` | callback | `prompt` |
 
 ### synth (54 anchors)
 
@@ -1815,11 +1867,11 @@ vcam-dal -> (no workspace deps)
 | --- | ---: |
 | `.github/workflows/android.yml` | 50 |
 | `.github/workflows/ci.yml` | 71 |
-| `.github/workflows/release.yml` | 220 |
-| `CHANGELOG.md` | 61 |
+| `.github/workflows/release.yml` | 299 |
+| `CHANGELOG.md` | 73 |
 | `CONTRIBUTING.md` | 93 |
 | `Cargo.toml` | 60 |
-| `README.md` | 177 |
+| `README.md` | 197 |
 | `SECURITY.md` | 59 |
 | `android/app/build.gradle.kts` | 179 |
 | `android/app/proguard-rules.pro` | 4 |
@@ -1838,8 +1890,8 @@ vcam-dal -> (no workspace deps)
 | `crates/android/build.rs` | 3 |
 | `crates/android/src/bridge.rs` | 463 |
 | `crates/android/src/lib.rs` | 149 |
-| `crates/android/src/phone.rs` | 584 |
-| `crates/android/ui/app.slint` | 172 |
+| `crates/android/src/phone.rs` | 973 |
+| `crates/android/ui/app.slint` | 378 |
 | `crates/codec/Cargo.toml` | 13 |
 | `crates/codec/src/converter.rs` | 556 |
 | `crates/codec/src/decoder.rs` | 428 |
@@ -1854,14 +1906,14 @@ vcam-dal -> (no workspace deps)
 | `crates/core/src/lib.rs` | 26 |
 | `crates/core/src/packet.rs` | 1154 |
 | `crates/core/src/rate.rs` | 190 |
-| `crates/core/src/receiver.rs` | 1218 |
-| `crates/core/src/sender.rs` | 1286 |
+| `crates/core/src/receiver.rs` | 1219 |
+| `crates/core/src/sender.rs` | 1290 |
 | `crates/core/src/session.rs` | 266 |
 | `crates/core/src/tls.rs` | 182 |
-| `crates/core/tests/session.rs` | 1638 |
+| `crates/core/tests/session.rs` | 1708 |
 | `crates/desktop/Cargo.toml` | 32 |
 | `crates/desktop/build.rs` | 3 |
-| `crates/desktop/src/app.rs` | 1153 |
+| `crates/desktop/src/app.rs` | 1161 |
 | `crates/desktop/src/config.rs` | 368 |
 | `crates/desktop/src/gpu_preview.rs` | 360 |
 | `crates/desktop/src/main.rs` | 391 |
@@ -1883,7 +1935,7 @@ vcam-dal -> (no workspace deps)
 | `docs/GAP_LEDGER.md` | 112 |
 | `docs/PROTOCOL.md` | 321 |
 | `docs/ROADMAP.md` | 81 |
-| `docs/SYMBOL_INDEX.md` | 1888 |
+| `docs/SYMBOL_INDEX.md` | 1948 |
 | `docs/UNDERSTANDING_ALGORITHM.md` | 88 |
 | `docs/V2_PLAN.md` | 53 |
 | `rust-toolchain.toml` | 3 |

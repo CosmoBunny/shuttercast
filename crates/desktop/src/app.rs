@@ -502,11 +502,19 @@ impl App {
         let guard = ConnectingGuard(self.connecting.clone());
         let app = self.clone();
         self.handle.spawn(async move {
+            let waiting = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                if waiting.connecting.load(Ordering::Relaxed) {
+                    waiting.status("Waiting for the phone to approve this computer…");
+                }
+            });
             if let Err(err) = app.establish_target(target).await {
                 tracing::warn!(%err, "cannot start the stream");
                 app.status(format!("{err}"));
                 app.log(format!("Connection failed: {err}"));
             }
+            app.connecting.store(false, Ordering::Relaxed);
             app.set(|ui| {
                 ui.set_connecting(false);
                 ui.set_pairing_visible(false);

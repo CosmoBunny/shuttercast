@@ -1,3 +1,8 @@
+export struct ClientItem {
+    id: string,
+    name: string,
+}
+
 component Pill inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
@@ -16,6 +21,28 @@ component Pill inherits Rectangle {
         text: root.text;
         color: root.enabled ? (root.primary ? #ffffff : #e6e9ef) : #5d6578;
         font-size: 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component SmallPill inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 84px;
+    height: 36px;
+    border-radius: 10px;
+    background: touch.has-hover ? #262c3a : #1d2230;
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.text;
+        color: #e6e9ef;
+        font-size: 14px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -68,14 +95,26 @@ export component AppWindow inherits Window {
 
     in-out property <string> status: "Starting…";
     in-out property <bool> running: false;
+    in-out property <bool> streaming: false;
+    in-out property <string> client-name: "";
     in-out property <string> address: "";
     in-out property <int> port: 4747;
     in-out property <string> stats: "";
+    in-out property <string> live-stats: "";
     in-out property <[string]> camera-names: [];
     in-out property <int> selected-camera: 0;
+    in-out property <bool> torch: false;
+    in-out property <[ClientItem]> computers: [];
+    in-out property <bool> prompt-visible: false;
+    in-out property <string> prompt-name: "";
+    in-out property <string> prompt-code: "";
 
     callback toggle-requested();
     callback settings-changed();
+    callback torch-changed(bool);
+    callback forget-requested(string);
+    callback prompt-accepted();
+    callback prompt-rejected();
 
     VerticalLayout {
         padding: 24px;
@@ -86,13 +125,49 @@ export component AppWindow inherits Window {
             font-weight: 700;
             color: #f2f4f8;
         }
-        Text {
-            text: root.status;
-            font-size: 14px;
-            color: #8b93a7;
-            wrap: word-wrap;
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: 10px;
+                height: 20px;
+                Rectangle {
+                    y: 5px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.streaming ? #3ddc97 : (root.running ? #ffb454 : #5d6578);
+                }
+            }
+            Text {
+                text: root.status;
+                font-size: 14px;
+                color: #8b93a7;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
         }
-        Rectangle {
+        if !root.running: Rectangle {
+            border-radius: 16px;
+            background: #171b24;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                Text {
+                    text: "Turn this phone into a webcam";
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: #f2f4f8;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Press Start, then pick this phone on your computer. A computer asks for permission here the first time it connects.";
+                    font-size: 13px;
+                    color: #8b93a7;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if root.running && !root.streaming: Rectangle {
             border-radius: 16px;
             background: #171b24;
             VerticalLayout {
@@ -133,6 +208,37 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        if root.streaming: Rectangle {
+            border-radius: 16px;
+            background: #171b24;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 6px;
+                Text {
+                    text: "STREAMING TO";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #5d6578;
+                }
+                Text {
+                    text: root.client-name;
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: #f2f4f8;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.stats;
+                    font-size: 13px;
+                    color: #8b93a7;
+                }
+                Text {
+                    text: root.live-stats;
+                    font-size: 13px;
+                    color: #c9cfdb;
+                }
+            }
+        }
         Pill {
             text: root.running ? "Stop" : "Start";
             primary: !root.running;
@@ -140,7 +246,7 @@ export component AppWindow inherits Window {
                 root.toggle-requested();
             }
         }
-        Rectangle {
+        if root.camera-names.length > 0: Rectangle {
             border-radius: 16px;
             background: #171b24;
             VerticalLayout {
@@ -156,17 +262,117 @@ export component AppWindow inherits Window {
                         root.settings-changed();
                     }
                 }
+                if root.streaming: Pill {
+                    text: root.torch ? "Turn the torch off" : "Turn the torch on";
+                    clicked => {
+                        root.torch-changed(!root.torch);
+                    }
+                }
             }
         }
-        Rectangle {
-            vertical-stretch: 1;
+        FieldLabel {
+            text: "COMPUTERS";
         }
-        Text {
-            text: root.stats;
-            color: #8b93a7;
-            font-size: 12px;
-            horizontal-alignment: center;
-            wrap: word-wrap;
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                spacing: 8px;
+                for item in root.computers: Rectangle {
+                    height: 52px;
+                    border-radius: 12px;
+                    background: #171b24;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: item.name;
+                            color: #e6e9ef;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        SmallPill {
+                            text: "Forget";
+                            clicked => {
+                                root.forget-requested(item.id);
+                            }
+                        }
+                    }
+                }
+                if root.computers.length == 0: Text {
+                    text: "No computer has been allowed yet.";
+                    color: #5d6578;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.prompt-visible: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000aa;
+        TouchArea { }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 48px, 340px);
+            height: 290px;
+            border-radius: 16px;
+            background: #171b24;
+            border-width: 1px;
+            border-color: #262c3a;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    text: "New computer";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: #f2f4f8;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.prompt-name + " wants to use this camera. Allow it only if you started the connection on that computer.";
+                    color: #8b93a7;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.prompt-code;
+                    font-size: 36px;
+                    font-weight: 700;
+                    color: #4f8cff;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Pill {
+                        text: "Deny";
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.prompt-rejected();
+                        }
+                    }
+                    Pill {
+                        text: "Allow";
+                        primary: true;
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.prompt-accepted();
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -18,23 +18,56 @@ env:
 
 jobs:
   linux:
-    name: Linux desktop
-    runs-on: ubuntu-24.04
+    name: Linux desktop (portable bundle)
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install FFmpeg development libraries
+      - name: Install build tools and download portable FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libavcodec-dev \
-            libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
-            libavfilter-dev libavdevice-dev libclang-dev libfontconfig1-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libfontconfig1-dev
+          curl -sSL -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
+            https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-lgpl-shared-8.1.tar.xz
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C link-arg=-Wl,-rpath-link,$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
       - run: cargo build --release -p shuttercast-desktop
-      - name: Package
+      - name: Package as a self-contained Linux bundle
         run: |
-          mkdir -p dist
-          cp target/release/shuttercast README.md LICENSE dist/
+          mkdir -p dist/lib
+          cp target/release/shuttercast dist/shuttercast-bin
+          cat > dist/shuttercast <<'SH'
+          #!/bin/sh
+          # Use the bundled FFmpeg/runtime libraries regardless of the distro's
+          # installed libavutil version (or whether FFmpeg is installed at all).
+          DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+          export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          exec "$DIR/shuttercast-bin" "$@"
+          SH
+          chmod +x dist/shuttercast
+          # Copy the complete non-glibc dependency closure (FFmpeg + codecs +
+          # display/font libs). glibc/ld-linux stay from the target system.
+          LD_LIBRARY_PATH="$FFMPEG_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ldd dist/shuttercast-bin | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i}' | sort -u |
+            while read -r lib; do
+              [ -f "$lib" ] || continue
+              name=$(basename "$lib")
+              case "$name" in
+                libc.so.*|libm.so.*|libmvec.so.*|libpthread.so.*|libdl.so.*|librt.so.*|libresolv.so.*|ld-linux*) continue ;;
+              esac
+              cp -L "$lib" dist/lib/
+            done
+          # Verify the bundle has no unresolved shared libraries.
+          if LD_LIBRARY_PATH="dist/lib" ldd dist/shuttercast-bin | grep -q 'not found'; then
+            LD_LIBRARY_PATH="dist/lib" ldd dist/shuttercast-bin | grep 'not found'
+            exit 1
+          fi
+          cp README.md LICENSE dist/
           tar -C dist -czf shuttercast-linux-x86_64.tar.gz .
       - uses: actions/upload-artifact@v4
         with:
@@ -84,25 +117,70 @@ jobs:
           brew install ffmpeg pkg-config
           echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg)/lib/pkgconfig" >> "$GITHUB_ENV"
       - run: cargo build --release -p shuttercast-desktop
-      - name: Package (native arch + camera installer)
+      - name: Package app bundle with bundled dylibs
         run: |
-          case "$(rustc -vV | awk '/^host: / { print $2 }')" in
-            aarch64-apple-darwin) ARCH=arm64 ;;
-            x86_64-apple-darwin) ARCH=x86_64 ;;
-            *) echo "unsupported macOS host triple" >&2; exit 1 ;;
-          esac
-          TARBALL="shuttercast-macos-${ARCH}.tar.gz"
-          echo "MACOS_ARCH=${ARCH}" >> "$GITHUB_ENV"
-          echo "MACOS_TARBALL=${TARBALL}" >> "$GITHUB_ENV"
-          mkdir -p dist
-          cp target/release/shuttercast README.md LICENSE dist/
-          cp scripts/macos-camera.sh dist/
-          chmod +x dist/macos-camera.sh
-          tar -C dist -czf "${TARBALL}" .
+          mkdir -p dist/Shuttercast.app/Contents/MacOS dist/Shuttercast.app/Contents/Frameworks
+          cp target/release/shuttercast dist/Shuttercast.app/Contents/MacOS/shuttercast
+          cat > dist/Shuttercast.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key>
+              <string>shuttercast</string>
+              <key>CFBundleIdentifier</key>
+              <string>app.shuttercast.desktop</string>
+              <key>CFBundleName</key>
+              <string>Shuttercast</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>0.1.0</string>
+              <key>CFBundleVersion</key>
+              <string>0.1.0</string>
+              <key>NSHighResolutionCapable</key>
+              <true/>
+          </dict>
+          </plist>
+          PLIST
+          # Bundle Homebrew FFmpeg/third-party dylibs and rewrite their install
+          # names to @rpath so the app runs on Macs without Homebrew FFmpeg.
+          queue=$(otool -L target/release/shuttercast | awk 'NR > 1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local)/' || true)
+          all=""
+          while [ -n "$queue" ]; do
+            next=""
+            for lib in $queue; do
+              case " $all " in *" $lib "*) continue ;; esac
+              all="$all $lib"
+              for dep in $(otool -L "$lib" | awk 'NR > 1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local)/' || true); do
+                case " $all " in *" $dep "*) ;; *) next="$next $dep" ;; esac
+              done
+            done
+            queue="$next"
+          done
+          for lib in $all; do
+            cp -L "$lib" "dist/Shuttercast.app/Contents/Frameworks/$(basename "$lib")"
+          done
+          install_name_tool -add_rpath "@executable_path/../Frameworks" \
+            dist/Shuttercast.app/Contents/MacOS/shuttercast || true
+          for lib in $all; do
+            name=$(basename "$lib")
+            install_name_tool -change "$lib" "@rpath/$name" \
+              dist/Shuttercast.app/Contents/MacOS/shuttercast || true
+            for dep in $all; do
+              install_name_tool -change "$dep" "@rpath/$(basename "$dep")" \
+                "dist/Shuttercast.app/Contents/Frameworks/$name" || true
+            done
+            install_name_tool -id "@rpath/$name" \
+              "dist/Shuttercast.app/Contents/Frameworks/$name" || true
+          done
+          codesign --force --deep --sign - dist/Shuttercast.app
+          cp README.md LICENSE scripts/macos-camera.sh dist/
+          hdiutil create -volname Shuttercast -srcfolder dist -ov -format UDZO "shuttercast-macos-$(uname -m).dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: shuttercast-macos-${{ env.MACOS_ARCH }}
-          path: ${{ env.MACOS_TARBALL }}
+          name: shuttercast-macos
+          path: shuttercast-macos-*.dmg
 
   android:
     name: Android app
@@ -209,8 +287,9 @@ jobs:
 
             - device-enumerated video targets from Camera2 + MediaCodec (including HFR 60/120 fps when the phone supports it)
             - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
-            - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, and phone UI showing LAN IP + port
+            - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, phone LAN IP + port card, phone-side approval and live stats
             - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
+            - Linux tarball is a self-contained portable bundle (bundles its FFmpeg/runtime libraries and launcher, independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
             - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
 
             ## Tested platforms

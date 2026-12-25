@@ -1636,3 +1636,73 @@ async fn stats_report_drops_for_udp_and_usb() {
         receiver.close();
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_client_is_approved_by_the_asker_once() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = asked.clone();
+    let mut sender = start_sender(
+        Identity::generate("Shuttercast Test").unwrap(),
+        ApprovalPolicy::Ask(Arc::new(move |request| {
+            assert_eq!(request.client_name, "Test Workstation");
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })),
+    )
+    .await;
+    let mut events = sender.take_events().unwrap();
+    let trust = Arc::new(MemoryTrustStore::default());
+    let first = Receiver::connect(
+        receiver_config(trust.clone()),
+        options(sender.local_addr(), Transport::Udp, None),
+        |_, _| PairingDecision::Accept,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        next_event(&mut events).await,
+        SenderEvent::ClientConnected {
+            client_id: "a".repeat(32),
+            client_name: "Test Workstation".into(),
+        }
+    );
+    drop(first);
+    let second = Receiver::connect(
+        receiver_config(trust),
+        options(sender.local_addr(), Transport::Udp, None),
+        |_, _| PairingDecision::Accept,
+    )
+    .await
+    .unwrap();
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_client_is_asked_again_next_time() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = asked.clone();
+    let mut sender = start_sender(
+        Identity::generate("Shuttercast Test").unwrap(),
+        ApprovalPolicy::Ask(Arc::new(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        })),
+    )
+    .await;
+    let _events = sender.take_events().unwrap();
+    let trust = Arc::new(MemoryTrustStore::default());
+    for _ in 0..2 {
+        let result = Receiver::connect(
+            receiver_config(trust.clone()),
+            options(sender.local_addr(), Transport::Udp, None),
+            |_, _| PairingDecision::Accept,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(shuttercast_core::Error::PairingRejected(_))
+        ));
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

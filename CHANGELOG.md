@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 ### Added
 
 - v2 protocol core (in progress): 13-byte big-endian media header with `0x52`
@@ -54,8 +56,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   separate CoreMediaIO DAL plug-in (`crates/vcam-dal`, installed via
   `scripts/macos-camera.sh`).
 - Desktop application: Slint window with discovery, pairing by code, live
-  preview and statistics; headless mode; USB through `adb forward`.
+  preview, quick actions, latency history, event log and diagnostics; headless
+  mode; USB through `adb forward`.
+- Desktop quick actions (camera, torch, mirror, rotation, zoom, fullscreen),
+  paired phone management, automatic reconnect and diagnostics export.
+- Phone approval prompt for new computers, a list of known computers, live
+  sending statistics and a torch switch.
 - Synthetic phone sender and end-to-end tests that compare every delivered
   frame with the source.
 - Android application: Slint UI and streaming core in Rust, Camera2 and
   MediaCodec service in Kotlin, Gradle project.
+
+### Changed
+
+- A computer that is not known yet needs approval on the phone. Approved
+  computers are remembered by name and can be forgotten from the phone.

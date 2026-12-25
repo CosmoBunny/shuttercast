@@ -109,7 +109,10 @@ pub struct SenderConfig {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SenderEvent {
-    ClientConnected { client_name: String },
+    ClientConnected {
+        client_id: String,
+        client_name: String,
+    },
     ClientDisconnected,
     StreamStarted(VideoConfig, Option<AudioConfig>),
     StreamStopped,
@@ -702,6 +705,7 @@ async fn handle(
             }
             guard.connected = true;
             shared.emit(SenderEvent::ClientConnected {
+                client_id: request.client_id,
                 client_name: request.client_name,
             });
         }
