@@ -277,28 +277,45 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ contains(github.ref_name, 'beta') && 'Shuttercast Beta 1' || github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, 'beta') }}
-          generate_release_notes: false
-          files: artifacts/**/*
-          body: |
-            # Shuttercast Beta 1
+      - name: Publish GitHub release (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          if [[ "$TAG" == *beta* ]]; then
+            TITLE="Shuttercast Beta 1"
+            PRE="--prerelease"
+          else
+            TITLE="$TAG"
+            PRE=""
+          fi
+          cat > release-notes.md <<'EOF'
+          # Shuttercast Beta 1
 
-            Desktop and Android builds for the v2 feature wave:
+          Desktop and Android builds for the v2 feature wave:
 
-            - device-enumerated video targets from Camera2 + MediaCodec (including HFR 60/120 fps when the phone supports it)
-            - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
-            - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, phone LAN IP + port card, phone-side approval and live stats
-            - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
-            - Linux tarball is a self-contained portable bundle (bundles its FFmpeg/runtime libraries and launcher, independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
-            - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
+          - device-enumerated video targets from Camera2 + MediaCodec (including HFR 60/120 fps when the phone supports it)
+          - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
+          - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, phone LAN IP + port card, phone-side pairing approval and live stats
+          - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
+          - Linux tarball is a self-contained portable bundle (bundles its FFmpeg/runtime libraries and launcher, independent of the distro FFmpeg/libavutil version); macOS app bundle bundles its dylibs
+          - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
 
-            ## Tested platforms
+          ## Tested platforms
 
-            - **Linux**: tested on x86_64 with VA-API hardware decode (Intel HD Graphics 4400) and v4l2loopback virtual camera.
-            - **Android**: tested on iQOO I2127 (Android 14, arm64-v8a) with hardware H.264 encode, Wi-Fi and USB streaming.
-            - **Windows / macOS**: release binaries include the D3D11VA (Windows) and VideoToolbox (macOS) hardware decode layers, but those backends and the virtual camera implementations have not yet been hardware-validated on real Windows/macOS machines. Hardware testing so far is on Linux and Android.
+          - **Linux**: tested on x86_64 with VA-API hardware decode (Intel HD Graphics 4400) and v4l2loopback virtual camera.
+          - **Android**: tested on iQOO I2127 (Android 14, arm64-v8a) with hardware H.264 encode, Wi-Fi and USB streaming.
+          - **Windows / macOS**: release binaries include the D3D11VA (Windows) and VideoToolbox (macOS) hardware decode layers, but those backends and the virtual camera implementations have not yet been hardware-validated on real Windows/macOS machines. Hardware testing so far is on Linux and Android.
+          EOF
+          # Remove any stale/duplicate release records for this tag before publishing.
+          gh api --paginate "repos/$REPO/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id" |
+            while read -r id; do
+              [ -n "$id" ] && gh api -X DELETE "repos/$REPO/releases/$id"
+            done
+          gh release create "$TAG" artifacts/* \
+            --repo "$REPO" \
+            --title "$TITLE" \
+            $PRE \
+            --notes-file release-notes.md
