@@ -338,8 +338,8 @@ pub struct PipelineInput {
     pub preview_enabled: Arc<AtomicBool>,
     pub mirror: Arc<AtomicBool>,
     pub rotation: Arc<AtomicU8>,
-    /// Set by the decoder thread once it knows whether VA-API hardware decode
-    /// opened successfully, surfaced in the UI diagnostics.
+    /// Set by the decoder thread once it knows whether hardware decode opened
+    /// successfully, surfaced in the UI diagnostics.
     pub hardware_decode: Arc<AtomicBool>,
     /// Requested display/playout fps. HFR capture decodes every frame (to keep
     /// H.264 references intact) but sinks/output are throttled to this rate.
@@ -380,10 +380,10 @@ fn run(input: PipelineInput) {
         }
     };
     hardware_decode.store(decoder.is_hardware_accelerated(), Ordering::Relaxed);
-    if decoder.is_hardware_accelerated() {
-        tracing::info!("video decoder: VA-API hardware acceleration");
+    if let Some(backend) = decoder.hardware_backend() {
+        tracing::info!(backend, "video decoder: hardware acceleration");
     } else {
-        tracing::info!("video decoder: software fallback (VA-API unavailable)");
+        tracing::info!("video decoder: software decoding");
     }
     let mut converter = Converter::new();
     let mut scalers = Scalers::new();

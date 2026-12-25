@@ -55,8 +55,9 @@ Windows and macOS. The v2 execution plan and feasibility gates are tracked in
 
 - [ ] Audio: Opus from the phone, virtual microphone on the desktop (reserved
       and rejected in v2)
-- [ ] Enable gated hardware decode paths (VAAPI, D3D11VA, VideoToolbox) once
-      build dependencies and capability detection are in place
+- [x] Implement hardware decode paths (VA-API, D3D11VA, VideoToolbox) with
+      strict platform pixel-format selection; Linux VA-API validated on Intel
+      HD Graphics 4400, Windows/macOS pending real-hardware validation
 - [ ] Signed releases for Linux, Windows, macOS and Android
 - [ ] Migrate the macOS camera from the existing CoreMediaIO **DAL plug-in**
       (`crates/vcam-dal`, installed into

@@ -333,8 +333,9 @@ fn unknown_codecs_are_reported() {
 
 #[test]
 fn hardware_decode_when_available_decodes_the_fixture() {
-    // The application path is strict hardware-only; on hosts without VA-API
-    // (e.g. CI containers) new_hwaccel returns an error and this test skips.
+    // The application path is strict hardware-only; on hosts without a usable
+    // hardware decoder (e.g. CI containers) new_hwaccel returns an error and this
+    // test skips.
     let Ok(mut decoder) = Decoder::new_hwaccel(Codec::H264) else {
         return;
     };

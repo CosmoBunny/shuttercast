@@ -192,7 +192,7 @@ Index maintenance: `python3 scripts/code_index.py` / `--check` / `--gap-report`.
 
 ### Card: android (`crates/android` + `android/app`)
 
-**Scope.** Sender application on phone (protocol v2): Kotlin `NativeActivity` + Camera2 `createInputSurface()` -> hardware MediaCodec H.264 foreground service, Rust `cdylib` with Slint phone UI (pairing code) and `shuttercast-core::Sender`, bidirectional JNI bridge with cached `Global<JClass>`. HIL-validated on iQOO I2127 Android 14: 720p30 stable 27–30 fps / 0 drops; HFR 120 Hz sensor + stride 2 sources 57–59 fps at 720p60.
+**Scope.** Sender application on phone (protocol v2): Kotlin `NativeActivity` + Camera2 `createInputSurface()` -> hardware MediaCodec H.264 foreground service, Rust `cdylib` with Slint phone UI (LAN IP + port card) and `shuttercast-core::Sender`, bidirectional JNI bridge with cached `Global<JClass>`. HIL-validated on iQOO I2127 Android 14: 720p30 stable 27–30 fps / 0 drops; HFR 120 Hz sensor + stride 2 sources 57–59 fps at 720p60.
 
 **API anchors.**
 | File | Purpose | Key items (`file:line`) |

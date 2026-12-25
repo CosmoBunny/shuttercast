@@ -43,10 +43,61 @@ impl Drop for HwDevice {
     }
 }
 
-/// Picks the first hardware format offered by libavcodec, otherwise keeps
-/// software decoding. FFmpeg calls this whenever the stream format is probed.
+/// Name of the hardware decode backend compiled for this OS.
+pub fn hardware_acceleration_name() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        "VA-API"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "D3D11VA"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "VideoToolbox"
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        "hardware"
+    }
+}
+
 #[cfg(target_os = "linux")]
-unsafe extern "C" fn select_vaapi_format(
+fn hw_pixel() -> Pixel {
+    Pixel::VAAPI
+}
+
+#[cfg(target_os = "windows")]
+fn hw_pixel() -> Pixel {
+    Pixel::D3D11
+}
+
+#[cfg(target_os = "macos")]
+fn hw_pixel() -> Pixel {
+    Pixel::VIDEOTOOLBOX
+}
+
+#[cfg(target_os = "linux")]
+fn hw_pixel_format() -> ffmpeg::ffi::AVPixelFormat {
+    ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_VAAPI
+}
+
+#[cfg(target_os = "windows")]
+fn hw_pixel_format() -> ffmpeg::ffi::AVPixelFormat {
+    ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_D3D11
+}
+
+#[cfg(target_os = "macos")]
+fn hw_pixel_format() -> ffmpeg::ffi::AVPixelFormat {
+    ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX
+}
+
+/// Picks only this platform's hardware pixel format when libavcodec probes the
+/// stream format. Returning `NONE` keeps the strict hardware-only contract:
+/// software pixel formats are never selected silently.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+unsafe extern "C" fn select_hw_format(
     _context: *mut ffmpeg::ffi::AVCodecContext,
     formats: *const ffmpeg::ffi::AVPixelFormat,
 ) -> ffmpeg::ffi::AVPixelFormat {
@@ -54,16 +105,16 @@ unsafe extern "C" fn select_vaapi_format(
     if formats.is_null() {
         return AVPixelFormat::AV_PIX_FMT_NONE;
     }
+    let wanted = hw_pixel_format();
     let mut current = formats;
     unsafe {
         while *current != AVPixelFormat::AV_PIX_FMT_NONE {
-            if *current == AVPixelFormat::AV_PIX_FMT_VAAPI {
-                return AVPixelFormat::AV_PIX_FMT_VAAPI;
+            if *current == wanted {
+                return wanted;
             }
             current = current.add(1);
         }
     }
-    // Hardware-only path: never silently select a software pixel format.
     AVPixelFormat::AV_PIX_FMT_NONE
 }
 
@@ -74,9 +125,10 @@ impl Decoder {
         Self::open(codec, false)
     }
 
-    /// Opens a **strictly hardware-accelerated** decoder (VA-API on Linux).
-    /// Returns an error instead of falling back to software if hardware
-    /// acceleration is unavailable or cannot be initialized.
+    /// Opens a **strictly hardware-accelerated** decoder (VA-API on Linux,
+    /// D3D11VA on Windows, VideoToolbox on macOS). Returns an error instead of
+    /// falling back to software if hardware acceleration is unavailable or
+    /// cannot be initialized.
     pub fn new_hwaccel(codec: Codec) -> Result<Self> {
         Self::open(codec, true)
     }
@@ -89,7 +141,12 @@ impl Decoder {
         let mut hw_device: Option<HwDevice> = None;
 
         if require_hw {
-            #[cfg(not(target_os = "linux"))]
+            if std::env::var_os("SHUTTERCAST_DISABLE_HWACCEL").is_some() {
+                return Err(Error::HardwareAcceleration(
+                    "disabled by SHUTTERCAST_DISABLE_HWACCEL".into(),
+                ));
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
             {
                 return Err(Error::HardwareAcceleration(format!(
                     "no hardware decoder is implemented for {codec:?} on this OS"
@@ -101,11 +158,6 @@ impl Decoder {
                     return Err(Error::HardwareAcceleration(format!(
                         "VA-API hardware decode is only wired for H.264, not {codec:?}"
                     )));
-                }
-                if std::env::var_os("SHUTTERCAST_DISABLE_HWACCEL").is_some() {
-                    return Err(Error::HardwareAcceleration(
-                        "disabled by SHUTTERCAST_DISABLE_HWACCEL".into(),
-                    ));
                 }
                 if !std::path::Path::new("/dev/dri/renderD128").exists() {
                     return Err(Error::HardwareAcceleration(
@@ -170,7 +222,65 @@ impl Decoder {
                 unsafe {
                     let ctx = context.as_mut_ptr();
                     (*ctx).hw_device_ctx = ffmpeg::ffi::av_buffer_ref(device);
-                    (*ctx).get_format = Some(select_vaapi_format);
+                    (*ctx).get_format = Some(select_hw_format);
+                }
+                hw_device = Some(HwDevice(device));
+            }
+            #[cfg(target_os = "windows")]
+            {
+                if codec != Codec::H264 {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "D3D11VA hardware decode is only wired for H.264, not {codec:?}"
+                    )));
+                }
+                let mut device: *mut ffmpeg::ffi::AVBufferRef = std::ptr::null_mut();
+                let rc = unsafe {
+                    ffmpeg::ffi::av_hwdevice_ctx_create(
+                        &mut device,
+                        ffmpeg::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        0,
+                    )
+                };
+                if rc < 0 || device.is_null() {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "cannot open a D3D11VA device (ffmpeg error {rc})"
+                    )));
+                }
+                unsafe {
+                    let ctx = context.as_mut_ptr();
+                    (*ctx).hw_device_ctx = ffmpeg::ffi::av_buffer_ref(device);
+                    (*ctx).get_format = Some(select_hw_format);
+                }
+                hw_device = Some(HwDevice(device));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                if codec != Codec::H264 {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "VideoToolbox hardware decode is only wired for H.264, not {codec:?}"
+                    )));
+                }
+                let mut device: *mut ffmpeg::ffi::AVBufferRef = std::ptr::null_mut();
+                let rc = unsafe {
+                    ffmpeg::ffi::av_hwdevice_ctx_create(
+                        &mut device,
+                        ffmpeg::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        0,
+                    )
+                };
+                if rc < 0 || device.is_null() {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "cannot open a VideoToolbox device (ffmpeg error {rc})"
+                    )));
+                }
+                unsafe {
+                    let ctx = context.as_mut_ptr();
+                    (*ctx).hw_device_ctx = ffmpeg::ffi::av_buffer_ref(device);
+                    (*ctx).get_format = Some(select_hw_format);
                 }
                 hw_device = Some(HwDevice(device));
             }
@@ -191,7 +301,8 @@ impl Decoder {
             Ok(decoder) => decoder.video()?,
             Err(err) if require_hw => {
                 return Err(Error::HardwareAcceleration(format!(
-                    "cannot open the VA-API decoder: {err}"
+                    "cannot open the {} decoder: {err}",
+                    hardware_acceleration_name()
                 )));
             }
             Err(err) => return Err(err.into()),
@@ -203,9 +314,16 @@ impl Decoder {
         })
     }
 
-    /// True when this decoder opened with a hardware device (VA-API).
+    /// True when this decoder opened with a hardware device.
     pub fn is_hardware_accelerated(&self) -> bool {
         self._hw_device.is_some()
+    }
+
+    /// Name of the hardware backend that is active for this decoder.
+    pub fn hardware_backend(&self) -> Option<&'static str> {
+        self._hw_device
+            .as_ref()
+            .map(|_| hardware_acceleration_name())
     }
 
     pub fn push(&mut self, data: &[u8], pts: i64) -> Result<Vec<frame::Video>> {
@@ -284,11 +402,12 @@ fn normalize_full_range(mut frame: frame::Video) -> frame::Video {
     frame
 }
 
-/// Copies a VA-API surface to a CPU-readable frame (`NV12`) for the existing
-/// converter pipeline. Returns the frame unchanged when it is already software.
+/// Copies a hardware surface (VA-API / D3D11VA / VideoToolbox) to a
+/// CPU-readable frame (`NV12`/`YUV420P`) for the existing converter pipeline.
+/// Returns the frame unchanged when it is already software.
 fn transfer_from_hw(holder: frame::Video) -> Result<frame::Video> {
-    #[cfg(target_os = "linux")]
-    if holder.format() == Pixel::VAAPI {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    if holder.format() == hw_pixel() {
         let mut software = frame::Video::empty();
         let rc = unsafe {
             ffmpeg::ffi::av_hwframe_transfer_data(software.as_mut_ptr(), holder.as_ptr(), 0)

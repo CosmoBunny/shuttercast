@@ -855,9 +855,12 @@ impl App {
         };
         ui.set_loss(format!("{loss:.1} %").into());
         let decoder_label = if self.hardware_decode.load(Ordering::Relaxed) {
-            "VA-API hardware"
+            format!(
+                "{} hardware",
+                shuttercast_codec::hardware_acceleration_name()
+            )
         } else {
-            "software fallback"
+            "software fallback".to_string()
         };
         let preview_label = if self.gpu_active.load(Ordering::Relaxed) {
             "OpenGL GPU"

@@ -10,17 +10,18 @@ v3.0: no watermarks, no locked resolutions, no subscriptions, no telemetry.
 
 > Early development / Beta 1. Version 2 of the protocol and the zero-copy
 > pipeline are in progress. The desktop and Android apps have been tested on
-> Linux (VA-API hardware decode) and Android (iQOO I2127); the Windows and
-> macOS virtual cameras are written but have not been run on real hardware
-> yet, and Windows/macOS hardware acceleration is planned for a later beta.
-> See the [roadmap](docs/ROADMAP.md) and the [v2 plan](docs/V2_PLAN.md).
+> Linux (VA-API hardware decode) and Android (iQOO I2127). Windows (D3D11VA)
+> and macOS (VideoToolbox) hardware decode layers are implemented, but those
+> backends and the Windows/macOS virtual cameras still await real-hardware
+> validation. See the [roadmap](docs/ROADMAP.md) and the
+> [v2 plan](docs/V2_PLAN.md).
 
 ## What works today
 
 | Piece | State | How it was checked |
 | --- | --- | --- |
 | Protocol core (v2) | in progress | v1 baseline: 37 core unit and session tests over real TLS, UDP and TCP; v2 adds the 13-byte header, dual-key AEAD, authenticated probes, marker reassembly and `Transport::Usb` with new core tests |
-| Desktop decoding | done (VA-API on Linux, CPU path otherwise) | decoded frames compared with the FFmpeg command line; VA-API hardware decode verified on Intel HD Graphics 4400; Windows/macOS hardware acceleration planned |
+| Desktop decoding | done (VA-API / D3D11VA / VideoToolbox) | decoded frames compared with the FFmpeg command line; VA-API hardware decode verified on Intel HD Graphics 4400; D3D11VA and VideoToolbox layers implemented, awaiting real Windows/macOS hardware validation |
 | Linux virtual camera | done (YUYV path) | unit tests; the build sandbox has no loopback device, so it has not been driven on one. An NV12 `V4L2_MEMORY_MMAP` writer is part of v2 |
 | Windows virtual camera | written | type-checked for Windows; not run on Windows |
 | macOS virtual camera | written | type-checked for macOS; not run on macOS. `crates/vcam-dal` is a separate CoreMediaIO DAL plug-in process sharing frames over POSIX SHM |
@@ -65,10 +66,12 @@ the Linux v4l2loopback writer (removing the NV12→YUYV swscale; 1 CPU pixel cop
 into the mmap ring remains), and aims for a GPU NV12→RGBA blit into the Linux
 OpenGL Slint preview. Encrypted UDP still performs 2 AES-GCM passes and 3–4 CPU
 bitstream copies; USB media over `adb forward` has no zero-copy DMA ring.
-Hardware H.264 decode (VAAPI / D3D11VA / VideoToolbox) and platform-specific
-zero-copy camera surfaces are gated on external dependencies and runtime
-capability detection: the host used for development has no `h264_vaapi`
-decoder, and v4l2loopback does not support a DMABUF writer.
+Hardware H.264 decode (VA-API / D3D11VA / VideoToolbox) is implemented via
+strict FFmpeg hwaccel selection (`get_format` only returns the platform
+hardware pixel format) with a CPU transfer to the existing converter pipeline;
+Linux VA-API has been hardware-validated, while Windows and macOS need real
+hardware validation. v4l2loopback does not support a DMABUF writer, so the
+virtual-camera sink still performs one CPU pixel copy.
 
 ## Getting started
 

@@ -131,10 +131,12 @@ native code and rendered without a browser engine. GPU texture sharing is
 currently Linux OpenGL only.
 
 **FFmpeg for decoding.** One decoder library covers H.264, HEVC, VP9 and AV1 on
-all three desktop operating systems. Software decode is the host-verified path;
-hardware acceleration (VAAPI, D3D11VA, VideoToolbox) is a gated capability
-because this host's FFmpeg lacks `h264_vaapi` and `ffmpeg-next` lacks a safe
-hwaccel API.
+all three desktop operating systems. Hardware decode uses raw FFmpeg hwaccel
+FFI with a strict platform selection: VA-API (`AV_PIX_FMT_VAAPI`) on Linux,
+D3D11VA (`AV_PIX_FMT_D3D11`) on Windows, and VideoToolbox
+(`AV_PIX_FMT_VIDEOTOOLBOX`) on macOS, followed by `av_hwframe_transfer_data`
+into the common converter pipeline. Linux VA-API is hardware-validated; the
+Windows and macOS layers compile in CI and await real-hardware validation.
 
 **ring for cryptography.** Smaller than the alternatives and it builds without
 a C toolchain on every target. The TLS provider is swappable if post-quantum

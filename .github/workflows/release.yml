@@ -51,7 +51,7 @@ jobs:
       - name: Fetch FFmpeg shared libraries
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip -OutFile ffmpeg.zip
+          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
           $root = (Get-ChildItem ffmpeg -Directory | Select-Object -First 1).FullName
           "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
@@ -210,10 +210,11 @@ jobs:
             - device-enumerated video targets from Camera2 + MediaCodec (including HFR 60/120 fps when the phone supports it)
             - quality profiles (`ultrafast` through `graphic`) and adaptive bitrate that recovers on idle/VBR scenes
             - diagnostics log overflow fix with Hide/Show logs, camera/torch UI sync, and phone UI showing LAN IP + port
+            - hardware decode layer for VA-API (Linux), D3D11VA (Windows) and VideoToolbox (macOS)
             - Android APK for arm64-v8a; Linux x86_64, Windows x86_64 and macOS desktop builds
 
             ## Tested platforms
 
             - **Linux**: tested on x86_64 with VA-API hardware decode (Intel HD Graphics 4400) and v4l2loopback virtual camera.
             - **Android**: tested on iQOO I2127 (Android 14, arm64-v8a) with hardware H.264 encode, Wi-Fi and USB streaming.
-            - **Windows / macOS**: release binaries are produced here, but hardware acceleration for Windows (D3D11VA) and macOS (VideoToolbox) will be added in a later beta. The virtual camera backends for those platforms are not yet hardware-validated.
+            - **Windows / macOS**: release binaries include the D3D11VA (Windows) and VideoToolbox (macOS) hardware decode layers, but those backends and the virtual camera implementations have not yet been hardware-validated on real Windows/macOS machines. Hardware testing so far is on Linux and Android.

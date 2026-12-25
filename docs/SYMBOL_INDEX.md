@@ -541,7 +541,7 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs:1521` | fn | `audio_config_is_rejected_cleanly` |
 | `crates/core/tests/session.rs:1588` | fn | `stats_report_drops_for_udp_and_usb` |
 
-### codec (83 anchors)
+### codec (91 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -580,18 +580,26 @@ vcam-dal -> (no workspace deps)
 | `crates/codec/src/decoder.rs:38` | impl | `Send` |
 | `crates/codec/src/decoder.rs:40` | impl | `Drop` |
 | `crates/codec/src/decoder.rs:41` | fn | `drop` |
-| `crates/codec/src/decoder.rs:70` | impl | `Decoder` |
-| `crates/codec/src/decoder.rs:73` | fn | pub `new` |
-| `crates/codec/src/decoder.rs:80` | fn | pub `new_hwaccel` |
-| `crates/codec/src/decoder.rs:84` | fn | `open` |
-| `crates/codec/src/decoder.rs:207` | fn | pub `is_hardware_accelerated` |
-| `crates/codec/src/decoder.rs:211` | fn | pub `push` |
-| `crates/codec/src/decoder.rs:235` | fn | pub `reset` |
-| `crates/codec/src/decoder.rs:245` | fn | pub `flush` |
-| `crates/codec/src/decoder.rs:253` | fn | `drain` |
-| `crates/codec/src/decoder.rs:275` | fn | `normalize_full_range` |
-| `crates/codec/src/decoder.rs:289` | fn | `transfer_from_hw` |
-| `crates/codec/src/decoder.rs:307` | fn | `is_again` |
+| `crates/codec/src/decoder.rs:47` | fn | pub `hardware_acceleration_name` |
+| `crates/codec/src/decoder.rs:67` | fn | `hw_pixel` |
+| `crates/codec/src/decoder.rs:72` | fn | `hw_pixel` |
+| `crates/codec/src/decoder.rs:77` | fn | `hw_pixel` |
+| `crates/codec/src/decoder.rs:82` | fn | `hw_pixel_format` |
+| `crates/codec/src/decoder.rs:87` | fn | `hw_pixel_format` |
+| `crates/codec/src/decoder.rs:92` | fn | `hw_pixel_format` |
+| `crates/codec/src/decoder.rs:121` | impl | `Decoder` |
+| `crates/codec/src/decoder.rs:124` | fn | pub `new` |
+| `crates/codec/src/decoder.rs:132` | fn | pub `new_hwaccel` |
+| `crates/codec/src/decoder.rs:136` | fn | `open` |
+| `crates/codec/src/decoder.rs:318` | fn | pub `is_hardware_accelerated` |
+| `crates/codec/src/decoder.rs:323` | fn | pub `hardware_backend` |
+| `crates/codec/src/decoder.rs:329` | fn | pub `push` |
+| `crates/codec/src/decoder.rs:353` | fn | pub `reset` |
+| `crates/codec/src/decoder.rs:363` | fn | pub `flush` |
+| `crates/codec/src/decoder.rs:371` | fn | `drain` |
+| `crates/codec/src/decoder.rs:393` | fn | `normalize_full_range` |
+| `crates/codec/src/decoder.rs:408` | fn | `transfer_from_hw` |
+| `crates/codec/src/decoder.rs:426` | fn | `is_again` |
 | `crates/codec/src/lib.rs:1` | mod | `converter` |
 | `crates/codec/src/lib.rs:2` | mod | `decoder` |
 | `crates/codec/src/lib.rs:10` | enum | pub `Error` |
@@ -1099,19 +1107,19 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/src/app.rs:798` | fn | `toggle_video` |
 | `crates/desktop/src/app.rs:808` | fn | `frame_tick` |
 | `crates/desktop/src/app.rs:837` | fn | `stats_tick` |
-| `crates/desktop/src/app.rs:904` | fn | `settings_changed` |
-| `crates/desktop/src/app.rs:961` | fn | `camera_changed` |
-| `crates/desktop/src/app.rs:994` | fn | `apply_camera_state` |
-| `crates/desktop/src/app.rs:1036` | fn | `torch_changed` |
-| `crates/desktop/src/app.rs:1048` | fn | `mirror_changed` |
-| `crates/desktop/src/app.rs:1056` | fn | `rotate` |
-| `crates/desktop/src/app.rs:1063` | fn | `zoom_changed` |
-| `crates/desktop/src/app.rs:1076` | fn | `forget_requested` |
-| `crates/desktop/src/app.rs:1092` | fn | `forget_confirmed` |
-| `crates/desktop/src/app.rs:1101` | fn | `auto_connect_changed` |
-| `crates/desktop/src/app.rs:1108` | fn | `copy_diagnostics` |
-| `crates/desktop/src/app.rs:1123` | mod | `tests` |
-| `crates/desktop/src/app.rs:1127` | fn | `pairing_wait_is_bounded_and_returns_decision` |
+| `crates/desktop/src/app.rs:907` | fn | `settings_changed` |
+| `crates/desktop/src/app.rs:964` | fn | `camera_changed` |
+| `crates/desktop/src/app.rs:997` | fn | `apply_camera_state` |
+| `crates/desktop/src/app.rs:1039` | fn | `torch_changed` |
+| `crates/desktop/src/app.rs:1051` | fn | `mirror_changed` |
+| `crates/desktop/src/app.rs:1059` | fn | `rotate` |
+| `crates/desktop/src/app.rs:1066` | fn | `zoom_changed` |
+| `crates/desktop/src/app.rs:1079` | fn | `forget_requested` |
+| `crates/desktop/src/app.rs:1095` | fn | `forget_confirmed` |
+| `crates/desktop/src/app.rs:1104` | fn | `auto_connect_changed` |
+| `crates/desktop/src/app.rs:1111` | fn | `copy_diagnostics` |
+| `crates/desktop/src/app.rs:1126` | mod | `tests` |
+| `crates/desktop/src/app.rs:1130` | fn | `pairing_wait_is_bounded_and_returns_decision` |
 | `crates/desktop/src/config.rs:12` | const | pub `BITRATES` |
 | `crates/desktop/src/config.rs:16` | struct | pub `Config` |
 | `crates/desktop/src/config.rs:32` | impl | `Default` |
@@ -1807,11 +1815,11 @@ vcam-dal -> (no workspace deps)
 | --- | ---: |
 | `.github/workflows/android.yml` | 50 |
 | `.github/workflows/ci.yml` | 71 |
-| `.github/workflows/release.yml` | 219 |
+| `.github/workflows/release.yml` | 220 |
 | `CHANGELOG.md` | 61 |
 | `CONTRIBUTING.md` | 93 |
 | `Cargo.toml` | 60 |
-| `README.md` | 174 |
+| `README.md` | 177 |
 | `SECURITY.md` | 59 |
 | `android/app/build.gradle.kts` | 179 |
 | `android/app/proguard-rules.pro` | 4 |
@@ -1834,9 +1842,9 @@ vcam-dal -> (no workspace deps)
 | `crates/android/ui/app.slint` | 172 |
 | `crates/codec/Cargo.toml` | 13 |
 | `crates/codec/src/converter.rs` | 556 |
-| `crates/codec/src/decoder.rs` | 309 |
+| `crates/codec/src/decoder.rs` | 428 |
 | `crates/codec/src/lib.rs` | 164 |
-| `crates/codec/tests/decode.rs` | 351 |
+| `crates/codec/tests/decode.rs` | 352 |
 | `crates/core/Cargo.toml` | 25 |
 | `crates/core/src/clock.rs` | 7 |
 | `crates/core/src/control.rs` | 485 |
@@ -1853,7 +1861,7 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs` | 1638 |
 | `crates/desktop/Cargo.toml` | 32 |
 | `crates/desktop/build.rs` | 3 |
-| `crates/desktop/src/app.rs` | 1150 |
+| `crates/desktop/src/app.rs` | 1153 |
 | `crates/desktop/src/config.rs` | 368 |
 | `crates/desktop/src/gpu_preview.rs` | 360 |
 | `crates/desktop/src/main.rs` | 391 |
@@ -1870,12 +1878,12 @@ vcam-dal -> (no workspace deps)
 | `crates/vcam-dal/src/ffi.rs` | 121 |
 | `crates/vcam-dal/src/lib.rs` | 1082 |
 | `crates/vcam-dal/src/shm.rs` | 234 |
-| `docs/ARCHITECTURE.md` | 141 |
+| `docs/ARCHITECTURE.md` | 143 |
 | `docs/CODEBASE_MAP.md` | 340 |
 | `docs/GAP_LEDGER.md` | 112 |
 | `docs/PROTOCOL.md` | 321 |
-| `docs/ROADMAP.md` | 80 |
-| `docs/SYMBOL_INDEX.md` | 1769 |
+| `docs/ROADMAP.md` | 81 |
+| `docs/SYMBOL_INDEX.md` | 1888 |
 | `docs/UNDERSTANDING_ALGORITHM.md` | 88 |
 | `docs/V2_PLAN.md` | 53 |
 | `rust-toolchain.toml` | 3 |
