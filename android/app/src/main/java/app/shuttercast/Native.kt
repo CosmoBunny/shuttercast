@@ -28,5 +28,7 @@ object Native {
         mirror: Boolean,
     )
 
-    external fun pushAudio(buffer: ByteBuffer, size: Int, timestampUs: Long)
+    external fun reportError(code: String, message: String)
+
+    external fun reportPermissionResult(requestCode: Int, granted: Boolean)
 }

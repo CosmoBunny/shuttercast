@@ -7,10 +7,8 @@ use std::sync::{Arc, Mutex};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use shuttercast_core::receiver::TrustStore;
-use shuttercast_core::session::{Transport, VideoCodec, VideoConfig};
+use shuttercast_core::session::{QualityProfile, Transport, VideoCodec, VideoConfig};
 
-pub const RESOLUTIONS: [(u32, u32); 3] = [(640, 360), (1280, 720), (1920, 1080)];
-pub const FRAME_RATES: [u32; 3] = [15, 30, 60];
 pub const BITRATES: [u32; 4] = [1500, 4000, 8000, 12000];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +20,8 @@ pub struct Config {
     pub height: u32,
     pub fps: u32,
     pub bitrate_kbps: u32,
+    #[serde(default)]
+    pub quality: QualityProfile,
     pub transport: String,
     pub vcam: String,
     pub mirror: bool,
@@ -38,6 +38,7 @@ impl Default for Config {
             height: 720,
             fps: 30,
             bitrate_kbps: 4000,
+            quality: QualityProfile::default(),
             transport: "udp".into(),
             vcam: "auto".into(),
             mirror: false,
@@ -53,33 +54,19 @@ impl Config {
             codec: VideoCodec::H264,
             width: self.width,
             height: self.height,
-            fps: self.fps,
+            fps: self.fps.clamp(15, 240),
             bitrate_kbps: self.bitrate_kbps,
             gop_seconds: 1.0,
             low_latency: true,
+            quality: self.quality,
         }
     }
 
     pub fn transport(&self) -> Transport {
-        if self.transport == "tcp" {
-            Transport::Tcp
-        } else {
-            Transport::Udp
+        match self.transport.as_str() {
+            "tcp" | "usb" => Transport::Usb,
+            _ => Transport::Udp,
         }
-    }
-
-    pub fn resolution_index(&self) -> i32 {
-        RESOLUTIONS
-            .iter()
-            .position(|size| *size == (self.width, self.height))
-            .unwrap_or(1) as i32
-    }
-
-    pub fn fps_index(&self) -> i32 {
-        FRAME_RATES
-            .iter()
-            .position(|fps| *fps == self.fps)
-            .unwrap_or(1) as i32
     }
 
     pub fn bitrate_index(&self) -> i32 {
@@ -308,19 +295,23 @@ mod tests {
     #[test]
     fn indexes_follow_the_config() {
         let mut config = Config::default();
-        assert_eq!(config.resolution_index(), 1);
-        assert_eq!(config.fps_index(), 1);
         assert_eq!(config.bitrate_index(), 1);
         config.width = 1920;
         config.height = 1080;
-        config.fps = 60;
+        config.fps = 120;
         config.bitrate_kbps = 12000;
-        assert_eq!(config.resolution_index(), 2);
-        assert_eq!(config.fps_index(), 2);
+        config.quality = QualityProfile::Graphic;
         assert_eq!(config.bitrate_index(), 3);
+        assert_eq!(config.video().fps, 120);
+        assert_eq!((config.video().width, config.video().height), (1920, 1080));
+        assert_eq!(config.video().quality, QualityProfile::Graphic);
         assert_eq!(config.transport(), Transport::Udp);
         config.transport = "tcp".into();
-        assert_eq!(config.transport(), Transport::Tcp);
+        assert_eq!(config.transport(), Transport::Usb);
+        config.transport = "usb".into();
+        assert_eq!(config.transport(), Transport::Usb);
+        config.transport = "udp".into();
+        assert_eq!(config.transport(), Transport::Udp);
     }
 
     #[test]

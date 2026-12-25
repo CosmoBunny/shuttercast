@@ -5,6 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 use crate::MDNS_SERVICE_TYPE;
 use crate::error::{Error, Result};
 
+const TXT_VERSION: &str = "2";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredDevice {
     pub id: String,
@@ -12,6 +14,7 @@ pub struct DiscoveredDevice {
     pub code: String,
     pub codecs: Vec<String>,
     pub addresses: Vec<SocketAddr>,
+    pub protocol: u16,
 }
 
 pub struct Advertiser {
@@ -34,7 +37,7 @@ impl Advertiser {
         );
         let caps = codecs.join(",");
         let properties = [
-            ("v", "1"),
+            ("v", TXT_VERSION),
             ("id", id),
             ("name", name),
             ("code", code),
@@ -136,6 +139,70 @@ fn describe(service: &ResolvedService) -> DiscoveredDevice {
             .filter(|codec| !codec.is_empty())
             .map(str::to_string)
             .collect(),
+        protocol: service
+            .get_property_val_str("v")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
         addresses,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PROTOCOL_VERSION;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn txt_version_is_v2_and_matches_protocol_version() {
+        assert_eq!(TXT_VERSION, "2");
+        assert_eq!(TXT_VERSION.parse::<u16>().unwrap(), PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn describe_exposes_protocol_from_txt_v() {
+        let properties = [
+            ("v", TXT_VERSION),
+            ("id", "device-1"),
+            ("name", "Pixel 9"),
+            ("code", "123456"),
+            ("caps", "h264"),
+        ];
+        let info = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            "Pixel 9",
+            "shuttercast-device.local.",
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            crate::DEFAULT_PORT,
+            &properties[..],
+        )
+        .unwrap();
+        let device = describe(&info.as_resolved_service());
+        assert_eq!(device.protocol, 2);
+        assert_eq!(device.id, "device-1");
+        assert_eq!(device.name, "Pixel 9");
+        assert_eq!(device.code, "123456");
+        assert_eq!(device.codecs, ["h264"]);
+        assert_eq!(
+            device.addresses,
+            [SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+                crate::DEFAULT_PORT
+            )]
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_txt_version_is_zero() {
+        let info = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            "Old",
+            "shuttercast-old.local.",
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 21)),
+            crate::DEFAULT_PORT,
+            &[("v", "not-a-number")][..],
+        )
+        .unwrap();
+        assert_eq!(describe(&info.as_resolved_service()).protocol, 0);
     }
 }

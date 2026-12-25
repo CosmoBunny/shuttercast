@@ -131,15 +131,20 @@ export component AppWindow inherits Window {
     in-out property <string> address-input: "";
     in-out property <string> hint: "";
     in-out property <string> version: "";
-    in-out property <int> selected-resolution: 1;
-    in-out property <int> selected-fps: 1;
+    in-out property <[string]> target-options: [];
+    in-out property <int> selected-target: 0;
+    in-out property <[string]> quality-options: [];
+    in-out property <int> selected-quality: 2;
     in-out property <int> selected-bitrate: 1;
+    in-out property <bool> show-logs: true;
     in-out property <int> selected-camera: 0;
     in-out property <[string]> camera-names: [];
     in-out property <bool> mirror: false;
     in-out property <bool> torch: false;
     in-out property <float> zoom: 1;
     in-out property <int> rotation: 0;
+    in-out property <bool> video-visible: true;
+    in-out property <bool> blink: false;
     in-out property <bool> pairing-visible: false;
     in-out property <string> pairing-device: "";
     in-out property <string> pairing-code: "";
@@ -162,6 +167,7 @@ export component AppWindow inherits Window {
     callback rotate-requested();
     callback zoom-changed(float);
     callback fullscreen-toggled(bool);
+    callback toggle-video-requested();
     callback forget-requested(string);
     callback forget-confirmed();
     callback forget-cancelled();
@@ -170,8 +176,9 @@ export component AppWindow inherits Window {
     callback about-requested();
     callback about-closed();
 
+    // ~60 Hz playout cadence: each tick/redraw pops one frame from the bounded queue.
     Timer {
-        interval: 33ms;
+        interval: 16ms;
         running: true;
         triggered => {
             root.frame-tick();
@@ -183,6 +190,15 @@ export component AppWindow inherits Window {
         running: true;
         triggered => {
             root.stats-tick();
+        }
+    }
+
+    // Blinky: 4 Hz heartbeat proves the Slint timer + render loop is alive.
+    Timer {
+        interval: 250ms;
+        running: true;
+        triggered => {
+            root.blink = !root.blink;
         }
     }
 
@@ -391,11 +407,21 @@ export component AppWindow inherits Window {
             if !root.fullscreen: HorizontalLayout {
                 VerticalLayout {
                     alignment: center;
-                    Text {
-                        text: root.streaming ? root.device-name : (root.connecting ? "Connecting…" : "Not connected");
-                        color: #f2f4f8;
-                        font-size: 20px;
-                        font-weight: 700;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: center;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: root.blink ? #3ddc97 : #263041;
+                        }
+                        Text {
+                            text: root.streaming ? root.device-name : (root.connecting ? "Connecting…" : "Not connected");
+                            color: #f2f4f8;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
                     }
                     Text {
                         text: root.streaming ? root.transport-label + " · " + root.status : root.status;
@@ -431,7 +457,16 @@ export component AppWindow inherits Window {
                     image-fit: contain;
                     width: parent.width;
                     height: parent.height;
-                    visible: root.streaming;
+                    visible: root.streaming && root.video-visible;
+                }
+                if root.streaming && !root.video-visible: VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: "Video hidden — press Show video to resume";
+                        color: #8b93a7;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                    }
                 }
                 if !root.streaming: VerticalLayout {
                     alignment: center;
@@ -521,6 +556,13 @@ export component AppWindow inherits Window {
                         root.rotate-requested();
                     }
                 }
+                Chip {
+                    text: root.video-visible ? "Hide video" : "Show video";
+                    active: !root.video-visible;
+                    clicked => {
+                        root.toggle-video-requested();
+                    }
+                }
                 FieldLabel {
                     text: "Zoom";
                 }
@@ -581,21 +623,21 @@ export component AppWindow inherits Window {
                 spacing: 10px;
                 alignment: start;
                 FieldLabel {
-                    text: "Resolution";
+                    text: "Video target";
                 }
                 ComboBox {
-                    model: ["640×360", "1280×720", "1920×1080"];
-                    current-index <=> root.selected-resolution;
+                    model: root.target-options;
+                    current-index <=> root.selected-target;
                     selected => {
                         root.settings-changed();
                     }
                 }
                 FieldLabel {
-                    text: "Frame rate";
+                    text: "Quality";
                 }
                 ComboBox {
-                    model: ["15 fps", "30 fps", "60 fps"];
-                    current-index <=> root.selected-fps;
+                    model: root.quality-options;
+                    current-index <=> root.selected-quality;
                     selected => {
                         root.settings-changed();
                     }
@@ -613,24 +655,30 @@ export component AppWindow inherits Window {
             }
             if !root.fullscreen: HorizontalLayout {
                 spacing: 10px;
-                Rectangle {
+                if root.show-logs: Rectangle {
                     horizontal-stretch: 1;
                     height: 78px;
                     border-radius: 10px;
                     background: #12151c;
-                    VerticalLayout {
-                        padding: 10px;
-                        spacing: 2px;
-                        for line in root.events: Text {
-                            text: line;
-                            color: #8b93a7;
-                            font-size: 12px;
-                            overflow: elide;
+                    clip: true;
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 2px;
+                            for line in root.events: Text {
+                                text: line;
+                                color: #8b93a7;
+                                font-size: 12px;
+                                overflow: elide;
+                                width: 100%;
+                            }
                         }
                     }
                 }
                 Rectangle {
-                    width: 172px;
+                    width: 140px;
                     height: 78px;
                     Button {
                         x: 0;
@@ -639,6 +687,19 @@ export component AppWindow inherits Window {
                         text: "Copy diagnostics";
                         clicked => {
                             root.copy-diagnostics();
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 110px;
+                    height: 78px;
+                    Button {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width;
+                        text: root.show-logs ? "Hide logs" : "Show logs";
+                        clicked => {
+                            root.show-logs = !root.show-logs;
                         }
                     }
                 }

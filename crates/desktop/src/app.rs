@@ -1,32 +1,101 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use shuttercast_codec::Codec;
+use shuttercast_core::control::CameraState;
 use shuttercast_core::discovery::Browser;
 use shuttercast_core::receiver::{
     ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent,
 };
-use shuttercast_core::session::{Transport, VideoCodec};
-use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use tokio::sync::oneshot;
+use shuttercast_core::session::{QualityProfile, Transport, VideoCodec, VideoTarget};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::config::{BITRATES, Config, FRAME_RATES, RESOLUTIONS, Store};
+use crate::config::{BITRATES, Config, Store};
+use crate::gpu_preview;
 use crate::pipeline::{self, PipelineHandle, PreviewSlot};
 use crate::usb;
 use crate::{AppWindow, DeviceItem, Options, PairedItem};
 
 const HISTORY: usize = 60;
-const LOG_LINES: usize = 3;
+const LOG_LINES: usize = 24;
+const PAIRING_TIMEOUT: Duration = Duration::from_secs(8);
 
 struct Session {
     receiver: Receiver,
     pipeline: PipelineHandle,
     address: String,
     cameras: Vec<String>,
+    camera_targets: Vec<Vec<VideoTarget>>,
+    usb_serial: Option<String>,
+}
+
+fn target_label(target: &VideoTarget) -> String {
+    if target.sensor_fps != target.fps && target.sensor_fps > target.fps {
+        format!(
+            "{}×{} @ {} fps · sensor {} Hz",
+            target.width, target.height, target.fps, target.sensor_fps
+        )
+    } else if target.max_bitrate_kbps > 0 {
+        format!(
+            "{}×{} @ {} fps · max {} Mbps",
+            target.width,
+            target.height,
+            target.fps,
+            target.max_bitrate_kbps / 1000
+        )
+    } else {
+        format!("{}×{} @ {} fps", target.width, target.height, target.fps)
+    }
+}
+
+fn target_options(targets: &[VideoTarget]) -> Vec<SharedString> {
+    targets
+        .iter()
+        .map(|target| SharedString::from(target_label(target)))
+        .collect()
+}
+
+fn resolve_target_index(targets: &[VideoTarget], width: u32, height: u32, fps: u32) -> usize {
+    if let Some(index) = targets
+        .iter()
+        .position(|t| (t.width, t.height, t.fps) == (width, height, fps))
+    {
+        return index;
+    }
+    if let Some(index) = targets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| (t.width, t.height) == (width, height))
+        .min_by_key(|(_, t)| t.fps.abs_diff(fps))
+        .map(|(index, _)| index)
+    {
+        return index;
+    }
+    if let Some(index) = targets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.fps == fps)
+        .min_by_key(|(_, t)| {
+            (i64::from(t.width) * i64::from(t.height) - i64::from(width) * i64::from(height)).abs()
+        })
+        .map(|(index, _)| index)
+    {
+        return index;
+    }
+    0
+}
+
+/// G37: clears the `connecting` CAS guard on every exit path, including panics.
+struct ConnectingGuard(Arc<AtomicBool>);
+
+impl Drop for ConnectingGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 pub struct App {
@@ -34,15 +103,22 @@ pub struct App {
     handle: tokio::runtime::Handle,
     store: Store,
     config: Mutex<Config>,
+    targets: Mutex<Vec<VideoTarget>>,
     session: Mutex<Option<Session>>,
-    pairing: Mutex<Option<oneshot::Sender<PairingDecision>>>,
+    pairing: Mutex<Option<std::sync::mpsc::Sender<PairingDecision>>>,
     preview: PreviewSlot,
+    preview_enabled: Arc<AtomicBool>,
+    gpu_active: Arc<AtomicBool>,
+    hardware_decode: Arc<AtomicBool>,
+    connecting: Arc<AtomicBool>,
     mirror: Arc<AtomicBool>,
     rotation: Arc<AtomicU8>,
     accept_new: bool,
     auto_connect: AtomicBool,
     auto_connect_tried: AtomicBool,
     last_address: Mutex<String>,
+    usb_identities: Mutex<HashMap<String, String>>,
+    active_usb_serial: Mutex<Option<String>>,
     browser: Mutex<Option<Browser>>,
     devices: Mutex<Vec<DeviceItem>>,
     history: Mutex<Vec<f32>>,
@@ -50,6 +126,15 @@ pub struct App {
     diagnostics: Mutex<String>,
     forget: Mutex<Option<String>>,
     last_zoom: Mutex<Instant>,
+    camera_index: std::sync::atomic::AtomicUsize,
+}
+
+/// G09: bounded pairing wait; any timeout or cancelled dialog rejects.
+fn wait_for_pairing(
+    rx: &std::sync::mpsc::Receiver<PairingDecision>,
+    timeout: Duration,
+) -> PairingDecision {
+    tokio::task::block_in_place(|| rx.recv_timeout(timeout).unwrap_or(PairingDecision::Reject))
 }
 
 pub fn codec_of(codec: VideoCodec) -> Codec {
@@ -61,9 +146,9 @@ pub fn codec_of(codec: VideoCodec) -> Codec {
     }
 }
 
-pub fn run(options: &Options) -> Result<()> {
+pub fn run(options: &Options, config: &Config) -> Result<()> {
     let store = Store::open();
-    let config = store.config();
+    let config = config.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -74,15 +159,22 @@ pub fn run(options: &Options) -> Result<()> {
         handle: runtime.handle().clone(),
         store,
         config: Mutex::new(config.clone()),
+        targets: Mutex::new(Vec::new()),
         session: Mutex::new(None),
         pairing: Mutex::new(None),
         preview: PreviewSlot::default(),
+        preview_enabled: Arc::new(AtomicBool::new(true)),
+        gpu_active: Arc::new(AtomicBool::new(false)),
+        hardware_decode: Arc::new(AtomicBool::new(false)),
+        connecting: Arc::new(AtomicBool::new(false)),
         mirror: Arc::new(AtomicBool::new(config.mirror)),
         rotation: Arc::new(AtomicU8::new(0)),
         accept_new: options.accept_new,
         auto_connect: AtomicBool::new(config.auto_connect),
         auto_connect_tried: AtomicBool::new(false),
         last_address: Mutex::new(config.last_address.clone()),
+        usb_identities: Mutex::new(HashMap::new()),
+        active_usb_serial: Mutex::new(None),
         browser: Mutex::new(Browser::start().ok()),
         devices: Mutex::new(Vec::new()),
         history: Mutex::new(Vec::new()),
@@ -90,11 +182,24 @@ pub fn run(options: &Options) -> Result<()> {
         diagnostics: Mutex::new(String::new()),
         forget: Mutex::new(None),
         last_zoom: Mutex::new(Instant::now() - Duration::from_secs(1)),
+        camera_index: std::sync::atomic::AtomicUsize::new(0),
     });
 
+    gpu_preview::install_preview_notifier(&ui, app.preview.clone(), app.gpu_active.clone());
+
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    ui.set_selected_resolution(config.resolution_index());
-    ui.set_selected_fps(config.fps_index());
+    ui.set_quality_options(ModelRc::new(VecModel::from(
+        QualityProfile::ALL
+            .iter()
+            .map(|q| SharedString::from(q.label()))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_selected_quality(
+        QualityProfile::ALL
+            .iter()
+            .position(|q| *q == config.quality)
+            .unwrap_or(2) as i32,
+    );
     ui.set_selected_bitrate(config.bitrate_index());
     ui.set_mirror(config.mirror);
     ui.set_auto_connect(config.auto_connect);
@@ -180,6 +285,10 @@ pub fn run(options: &Options) -> Result<()> {
         let app = app.clone();
         move |on| app.set(move |ui| ui.set_fullscreen(on))
     });
+    ui.on_toggle_video_requested({
+        let app = app.clone();
+        move || app.toggle_video()
+    });
     ui.on_forget_requested({
         let app = app.clone();
         move |id| app.forget_requested(id.to_string())
@@ -240,7 +349,7 @@ pub fn run(options: &Options) -> Result<()> {
                 None => devices.first(),
             };
             match device {
-                Some(device) => app.connect(device.address.clone()),
+                Some(device) => app.connect(device.identity()),
                 None => app.status(
                     "No phone found over USB. Check the cable and that adb sees the device.",
                 ),
@@ -332,6 +441,14 @@ impl App {
                 })
             })
             .collect();
+        let mut identities: Vec<String> = Vec::new();
+        for device in &usb {
+            identities.push(device.identity());
+            self.usb_identities
+                .lock()
+                .unwrap()
+                .insert(device.address.clone(), device.identity());
+        }
         items.extend(usb.into_iter().map(|device| DeviceItem {
             name: device.model.into(),
             address: device.address.into(),
@@ -345,7 +462,6 @@ impl App {
             }
             *current = items.clone();
         }
-        let addresses: Vec<String> = items.iter().map(|item| item.address.to_string()).collect();
         self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
 
         let idle = self.session.lock().unwrap().is_none();
@@ -354,28 +470,39 @@ impl App {
             && !self.auto_connect_tried.swap(true, Ordering::Relaxed)
         {
             let last = self.last_address.lock().unwrap().clone();
-            if !last.is_empty() && addresses.contains(&last) {
+            if !last.is_empty() && identities.contains(&last) {
                 self.connect(last);
             }
         }
     }
 
-    fn connect(self: &Arc<Self>, address: String) {
-        let Ok(addr) = address.parse::<SocketAddr>() else {
-            self.status("That address is not valid. Use host:port, for example 192.168.1.20:4747.");
+    /// `target` is either `HOST:PORT` or a stable `usb:<serial>` identity (G36/G37).
+    fn connect(self: &Arc<Self>, target: String) {
+        if self
+            .connecting
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return;
-        };
+        }
         if self.session.lock().unwrap().is_some() {
+            self.connecting.store(false, Ordering::Release);
+            return;
+        }
+        if usb::serial_from_identity(&target).is_none() && target.parse::<SocketAddr>().is_err() {
+            self.connecting.store(false, Ordering::Release);
+            self.status("That address is not valid. Use host:port, for example 192.168.1.20:4747.");
             return;
         }
         self.set(|ui| {
             ui.set_connecting(true);
             ui.set_status("Connecting…".into());
         });
-        self.log(format!("Connecting to {addr}"));
+        self.log(format!("Connecting to {target}"));
+        let guard = ConnectingGuard(self.connecting.clone());
         let app = self.clone();
         self.handle.spawn(async move {
-            if let Err(err) = app.establish(addr).await {
+            if let Err(err) = app.establish_target(target).await {
                 tracing::warn!(%err, "cannot start the stream");
                 app.status(format!("{err}"));
                 app.log(format!("Connection failed: {err}"));
@@ -384,21 +511,74 @@ impl App {
                 ui.set_connecting(false);
                 ui.set_pairing_visible(false);
             });
+            drop(guard);
         });
     }
 
-    async fn establish(self: &Arc<Self>, addr: SocketAddr) -> Result<()> {
+    async fn establish_target(self: &Arc<Self>, target: String) -> Result<()> {
+        let identity = if usb::serial_from_identity(&target).is_some() {
+            target.clone()
+        } else {
+            self.usb_identities
+                .lock()
+                .unwrap()
+                .get(&target)
+                .cloned()
+                .unwrap_or_else(|| target.clone())
+        };
+        if let Some(serial) = usb::serial_from_identity(&identity) {
+            let serial = serial.to_string();
+            let devices = tokio::task::spawn_blocking(usb::list)
+                .await
+                .unwrap_or_default();
+            let device = devices
+                .into_iter()
+                .find(|device| device.serial == serial)
+                .ok_or_else(|| anyhow!("no phone with serial {serial} is connected over USB"))?;
+            let addr: SocketAddr = device.address.parse()?;
+            let media_addr: SocketAddr = device.media_address.parse()?;
+            return self
+                .establish(
+                    addr,
+                    Some(media_addr),
+                    Transport::Usb,
+                    identity,
+                    Some(serial),
+                )
+                .await;
+        }
+        let addr: SocketAddr = target.parse()?;
+        let transport = self.config.lock().unwrap().transport();
+        if transport == Transport::Usb {
+            return Err(anyhow!(
+                "--transport usb requires a USB device; select a USB phone or pass --usb"
+            ));
+        }
+        self.establish(addr, None, transport, identity, None).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn establish(
+        self: &Arc<Self>,
+        addr: SocketAddr,
+        media_addr: Option<SocketAddr>,
+        transport: Transport,
+        identity: String,
+        usb_serial: Option<String>,
+    ) -> Result<()> {
         let config = self.config.lock().unwrap().clone();
-        let (decision_tx, decision_rx) = oneshot::channel();
+        let video = config.video();
+        let (decision_tx, decision_rx) = std::sync::mpsc::channel();
         *self.pairing.lock().unwrap() = Some(decision_tx);
         let ui = self.ui.clone();
         let accept_new = self.accept_new;
         let options = ConnectOptions {
             addr,
-            transport: config.transport(),
-            video: config.video(),
+            transport,
+            media_addr,
+            video: video.clone(),
             audio: None,
-            timeout: Duration::from_secs(8),
+            timeout: PAIRING_TIMEOUT,
         };
         let receiver_config = ReceiverConfig {
             client_id: config.client_id.clone(),
@@ -416,11 +596,9 @@ impl App {
                 ui.set_pairing_code(code);
                 ui.set_pairing_visible(true);
             });
-            tokio::task::block_in_place(|| {
-                decision_rx
-                    .blocking_recv()
-                    .unwrap_or(PairingDecision::Reject)
-            })
+            // G09: bound `block_in_place(blocking_recv)` so an ignored pairing
+            // dialog never hangs a Tokio worker indefinitely.
+            wait_for_pairing(&decision_rx, PAIRING_TIMEOUT)
         })
         .await;
         *self.pairing.lock().unwrap() = None;
@@ -428,6 +606,38 @@ impl App {
         self.refresh_paired();
 
         let hello = receiver.hello().clone();
+        let camera_targets: Vec<Vec<VideoTarget>> = hello
+            .cameras
+            .iter()
+            .map(|camera| camera.targets.clone())
+            .collect();
+        let targets = camera_targets.first().cloned().unwrap_or_default();
+        let target_index = resolve_target_index(&targets, video.width, video.height, video.fps);
+        if let Some(target) = targets.get(target_index) {
+            *self.targets.lock().unwrap() = targets.clone();
+            let mut cfg = self.config.lock().unwrap();
+            if (cfg.width, cfg.height, cfg.fps) != (target.width, target.height, target.fps) {
+                cfg.width = target.width;
+                cfg.height = target.height;
+                cfg.fps = target.fps;
+                let _ = self.store.save(&cfg);
+            }
+        } else {
+            *self.targets.lock().unwrap() = targets.clone();
+        }
+        tracing::info!(
+            cameras = hello.cameras.len(),
+            targets = targets.len(),
+            list = ?targets
+                .iter()
+                .map(|t| format!(
+                    "{}x{}@{} (sensor {}) max {}kbps",
+                    t.width, t.height, t.fps, t.sensor_fps, t.max_bitrate_kbps
+                ))
+                .collect::<Vec<_>>(),
+            "device feasible video targets"
+        );
+        let target_labels = target_options(&targets);
         let frames = receiver
             .take_frames()
             .expect("the receiver has a frame queue");
@@ -435,13 +645,20 @@ impl App {
             .take_events()
             .expect("the receiver has an event queue");
         let (sinks, label) = pipeline::sinks(&config.vcam, None);
+        // A fresh stream starts with an empty queue and a fresh one-time delay.
+        self.preview.reset();
+        self.preview.set_target_fps(video.fps);
+        self.hardware_decode.store(false, Ordering::Relaxed);
         let pipeline = pipeline::spawn(pipeline::PipelineInput {
             frames,
             codec: codec_of(config.video().codec),
             sinks,
             preview: Some(self.preview.clone()),
+            preview_enabled: self.preview_enabled.clone(),
             mirror: self.mirror.clone(),
             rotation: self.rotation.clone(),
+            hardware_decode: self.hardware_decode.clone(),
+            target_fps: video.fps,
             decode_time: receiver.decode_time_reporter(),
             commands: receiver.commands(),
         });
@@ -452,14 +669,21 @@ impl App {
             .map(|camera| SharedString::from(camera.label.as_str()))
             .collect();
         let name = SharedString::from(hello.device_name.as_str());
-        let transport = SharedString::from(match config.transport() {
+        let transport = SharedString::from(match transport {
             Transport::Udp => "Wi-Fi",
+            Transport::Usb => "USB",
+            #[allow(deprecated)]
             Transport::Tcp => "USB",
         });
         let summary = format!(
-            "{}×{} at {} fps, {} kbps",
-            config.width, config.height, config.fps, config.bitrate_kbps
+            "{}×{} at {} fps, {} kbps · {}",
+            video.width,
+            video.height,
+            video.fps,
+            video.bitrate_kbps,
+            video.quality.label()
         );
+        self.camera_index.store(0, Ordering::Relaxed);
         self.set(move |ui| {
             ui.set_streaming(true);
             ui.set_connecting(false);
@@ -470,6 +694,13 @@ impl App {
             ui.set_status("Streaming".into());
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
             ui.set_selected_camera(0);
+            ui.set_target_options(ModelRc::new(VecModel::from(target_labels)));
+            ui.set_selected_target(target_index as i32);
+            let quality_index = QualityProfile::ALL
+                .iter()
+                .position(|q| *q == video.quality)
+                .unwrap_or(2) as i32;
+            ui.set_selected_quality(quality_index);
             ui.set_torch(false);
             ui.set_zoom(1.0);
             ui.set_vcam_name(label.into());
@@ -478,13 +709,14 @@ impl App {
 
         {
             let mut last = self.last_address.lock().unwrap();
-            if *last != addr.to_string() {
-                *last = addr.to_string();
+            if *last != identity {
+                *last = identity.clone();
                 let mut config = self.config.lock().unwrap();
                 config.last_address = last.clone();
                 let _ = self.store.save(&config);
             }
         }
+        *self.active_usb_serial.lock().unwrap() = usb_serial.clone();
 
         let cameras = hello
             .cameras
@@ -494,8 +726,10 @@ impl App {
         *self.session.lock().unwrap() = Some(Session {
             receiver,
             pipeline,
-            address: addr.to_string(),
+            address: identity,
             cameras,
+            camera_targets,
+            usb_serial,
         });
         self.history.lock().unwrap().clear();
 
@@ -516,11 +750,7 @@ impl App {
                         app.status(format!("{code}: {message}"));
                         app.log(format!("The phone reported {code}: {message}"));
                     }
-                    ReceiverEvent::CameraState(state) => {
-                        let _ = app
-                            .ui
-                            .upgrade_in_event_loop(move |ui| ui.set_torch(state.torch));
-                    }
+                    ReceiverEvent::CameraState(state) => app.apply_camera_state(state),
                     ReceiverEvent::SenderStats(_) | ReceiverEvent::StreamStarted { .. } => {}
                 }
             }
@@ -541,7 +771,16 @@ impl App {
             );
             session.receiver.close();
             session.pipeline.join();
+            if let Some(serial) = &session.usb_serial {
+                usb::remove_forwards(serial);
+            }
         }
+        // No stale preview frames from the previous session; re-arm the gate.
+        self.preview.reset();
+        *self.active_usb_serial.lock().unwrap() = None;
+        // G07: allow auto-connect to retry after a disconnect/failed stream.
+        self.auto_connect_tried.store(false, Ordering::Relaxed);
+        self.camera_index.store(0, Ordering::Relaxed);
         self.set(|ui| {
             ui.set_streaming(false);
             ui.set_fullscreen(false);
@@ -556,20 +795,43 @@ impl App {
         self.set(|ui| ui.set_pairing_visible(false));
     }
 
+    fn toggle_video(&self) {
+        let visible = !self.preview_enabled.load(Ordering::Relaxed);
+        self.preview_enabled.store(visible, Ordering::Relaxed);
+        if visible {
+            // Re-prime the one-time playout cushion after showing again.
+            self.preview.reset();
+        }
+        self.set(move |ui| ui.set_video_visible(visible));
+    }
+
     fn frame_tick(&self) {
+        // GPU path uploads one queued PreviewFrame per redraw in the rendering
+        // notifier; only the software/non-OpenGL fallback uses SharedPixelBuffer
+        // here. Both pop the front of the bounded playout queue (FIFO), so one
+        // frame is rendered per tick. request_redraw() from inside
+        // BeforeRendering is throttled by Slint, so drive the redraw cadence
+        // from this 16 ms timer instead.
+        if self.gpu_active.load(Ordering::Relaxed) {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.window().request_redraw();
+            }
+            return;
+        }
         let Some(frame) = self.preview.take() else {
             return;
         };
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
-        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            &frame.data,
-            frame.width,
-            frame.height,
+        tracing::debug!(
+            width = frame.width,
+            height = frame.height,
+            bytes = frame.data.len(),
+            "cpu preview uploaded"
         );
-        ui.set_frame(slint::Image::from_rgba8(buffer));
-        ui.set_resolution(format!("{}×{}", frame.width, frame.height).into());
+        ui.set_frame(gpu_preview::cpu_frame_to_image(&frame));
+        ui.set_resolution(frame.stream_resolution().into());
     }
 
     fn stats_tick(&self) {
@@ -592,13 +854,25 @@ impl App {
             stats.packets_lost as f64 * 100.0 / total as f64
         };
         ui.set_loss(format!("{loss:.1} %").into());
+        let decoder_label = if self.hardware_decode.load(Ordering::Relaxed) {
+            "VA-API hardware"
+        } else {
+            "software fallback"
+        };
+        let preview_label = if self.gpu_active.load(Ordering::Relaxed) {
+            "OpenGL GPU"
+        } else {
+            "CPU"
+        };
         let details = format!(
-            "Round trip {:.1} ms · jitter {:.1} ms · {} frames dropped · {} keyframes requested · decode {:.1} ms",
+            "Round trip {:.1} ms · jitter {:.1} ms · {} frames dropped · {} keyframes requested · decode {:.1} ms · decoder: {} · preview: {}",
             f64::from(stats.rtt_us) / 1000.0,
             f64::from(stats.jitter_us) / 1000.0,
             stats.frames_dropped,
             stats.keyframes_requested,
-            f64::from(stats.decode_us) / 1000.0
+            f64::from(stats.decode_us) / 1000.0,
+            decoder_label,
+            preview_label
         );
         ui.set_details(details.clone().into());
 
@@ -612,15 +886,16 @@ impl App {
         ui.set_latency_history(ModelRc::new(VecModel::from(samples)));
 
         let config = self.config.lock().unwrap().clone();
+        let video = config.video();
         *self.diagnostics.lock().unwrap() = format!(
             "Shuttercast {}\nDevice: {} via {}\nStream: {}×{} at {} fps, H.264, {} kbps\n{}\nVirtual camera: {}\n",
             env!("CARGO_PKG_VERSION"),
             ui.get_device_name(),
             ui.get_transport_label(),
-            config.width,
-            config.height,
-            config.fps,
-            config.bitrate_kbps,
+            video.width,
+            video.height,
+            video.fps,
+            video.bitrate_kbps,
             details,
             ui.get_vcam_name()
         );
@@ -631,24 +906,38 @@ impl App {
             return;
         };
         let mut config = self.config.lock().unwrap();
-        let (width, height) = RESOLUTIONS
-            .get(ui.get_selected_resolution().max(0) as usize)
+        let targets = self.targets.lock().unwrap().clone();
+        let target = targets
+            .get(ui.get_selected_target().max(0) as usize)
             .copied()
-            .unwrap_or((1280, 720));
-        let fps = FRAME_RATES
-            .get(ui.get_selected_fps().max(0) as usize)
+            .unwrap_or(VideoTarget {
+                width: config.width,
+                height: config.height,
+                fps: config.fps,
+                sensor_fps: config.fps,
+                max_bitrate_kbps: 0,
+            });
+        let quality = QualityProfile::ALL
+            .get(ui.get_selected_quality().max(0) as usize)
             .copied()
-            .unwrap_or(30);
+            .unwrap_or_default();
         let bitrate = BITRATES
             .get(ui.get_selected_bitrate().max(0) as usize)
             .copied()
             .unwrap_or(4000);
-        let stream_changed = (config.width, config.height, config.fps, config.bitrate_kbps)
-            != (width, height, fps, bitrate);
+        let (width, height, fps) = (target.width, target.height, target.fps);
+        let stream_changed = (
+            config.width,
+            config.height,
+            config.fps,
+            config.bitrate_kbps,
+            config.quality,
+        ) != (width, height, fps, bitrate, quality);
         config.width = width;
         config.height = height;
         config.fps = fps;
         config.bitrate_kbps = bitrate;
+        config.quality = quality;
         let _ = self.store.save(&config);
         drop(config);
         if stream_changed {
@@ -660,7 +949,8 @@ impl App {
                 .map(|session| session.address.clone());
             if let Some(address) = address {
                 self.log(format!(
-                    "Restarting the stream at {width}×{height}, {fps} fps"
+                    "Restarting the stream at {width}×{height}, {fps} fps, {} quality",
+                    quality.label()
                 ));
                 self.teardown();
                 self.connect(address);
@@ -670,22 +960,88 @@ impl App {
 
     fn camera_changed(&self, index: i32) {
         let index = index.max(0);
+        let targets = {
+            let session = self.session.lock().unwrap();
+            if let Some(session) = session.as_ref()
+                && let Some(id) = session.cameras.get(index as usize)
+            {
+                let _ = session.receiver.set_camera(id.clone());
+                self.log(format!("Switched to camera {id}"));
+                session
+                    .camera_targets
+                    .get(index as usize)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        };
+        *self.targets.lock().unwrap() = targets.clone();
+        let config = self.config.lock().unwrap().clone();
+        let selected = if targets.is_empty() {
+            0
+        } else {
+            resolve_target_index(&targets, config.width, config.height, config.fps)
+        };
+        self.camera_index.store(index as usize, Ordering::Relaxed);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_selected_camera(index);
+            ui.set_target_options(ModelRc::new(VecModel::from(target_options(&targets))));
+            ui.set_selected_target(selected as i32);
         }
-        let session = self.session.lock().unwrap();
-        if let Some(session) = session.as_ref()
-            && let Some(id) = session.cameras.get(index as usize)
-        {
-            let _ = session.receiver.set_camera(id.clone());
-            self.log(format!("Switched to camera {id}"));
+    }
+
+    fn apply_camera_state(&self, state: CameraState) {
+        let changed = {
+            let session = self.session.lock().unwrap();
+            session.as_ref().and_then(|session| {
+                let index = session
+                    .cameras
+                    .iter()
+                    .position(|id| id == &state.camera_id)?;
+                let previous = self.camera_index.swap(index, Ordering::Relaxed);
+                (previous != index).then(|| {
+                    (
+                        index,
+                        session
+                            .camera_targets
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                })
+            })
+        };
+        let torch = state.torch;
+        if let Some((index, targets)) = changed {
+            *self.targets.lock().unwrap() = targets.clone();
+            let config = self.config.lock().unwrap().clone();
+            let selected = if targets.is_empty() {
+                0
+            } else {
+                resolve_target_index(&targets, config.width, config.height, config.fps)
+            };
+            let labels = target_options(&targets);
+            self.set(move |ui| {
+                ui.set_selected_camera(index as i32);
+                ui.set_target_options(ModelRc::new(VecModel::from(labels)));
+                ui.set_selected_target(selected as i32);
+                ui.set_torch(torch);
+            });
+        } else {
+            self.set(move |ui| ui.set_torch(torch));
         }
     }
 
     fn torch_changed(&self, on: bool) {
-        let session = self.session.lock().unwrap();
-        if let Some(session) = session.as_ref() {
-            let _ = session.receiver.set_torch(on);
+        let sent = {
+            let session = self.session.lock().unwrap();
+            session
+                .as_ref()
+                .is_some_and(|session| session.receiver.set_torch(on).is_ok())
+        };
+        if sent {
+            self.set(move |ui| ui.set_torch(on));
         }
     }
 
@@ -694,6 +1050,7 @@ impl App {
         let mut config = self.config.lock().unwrap();
         config.mirror = on;
         let _ = self.store.save(&config);
+        self.set(move |ui| ui.set_mirror(on));
     }
 
     fn rotate(&self) {
@@ -759,5 +1116,35 @@ impl App {
             Ok(()) => self.log("Diagnostics copied to the clipboard"),
             Err(err) => self.log(format!("Cannot copy diagnostics: {err}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pairing_wait_is_bounded_and_returns_decision() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(PairingDecision::Accept).unwrap();
+        assert_eq!(
+            wait_for_pairing(&rx, Duration::from_secs(1)),
+            PairingDecision::Accept
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel::<PairingDecision>();
+        drop(tx);
+        assert_eq!(
+            wait_for_pairing(&rx, Duration::from_secs(1)),
+            PairingDecision::Reject
+        );
+
+        let (_tx, rx) = std::sync::mpsc::channel::<PairingDecision>();
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_pairing(&rx, Duration::from_millis(30)),
+            PairingDecision::Reject
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

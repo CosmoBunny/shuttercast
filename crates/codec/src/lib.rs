@@ -10,6 +10,8 @@ pub use ffmpeg::frame::Video as VideoFrame;
 pub enum Error {
     #[error("ffmpeg error: {0}")]
     Ffmpeg(#[from] ffmpeg::Error),
+    #[error("hardware acceleration is required but unavailable: {0}")]
+    HardwareAcceleration(String),
     #[error("the codec {0:?} is not available in this FFmpeg build")]
     Unavailable(Codec),
     #[error("pixel format {0:?} cannot be written as packed bytes")]

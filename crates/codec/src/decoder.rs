@@ -1,6 +1,9 @@
 use ffmpeg::Dictionary;
 use ffmpeg::codec::Id;
 use ffmpeg::codec::decoder::Video;
+use ffmpeg::codec::threading;
+use ffmpeg::color;
+use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 
 use crate::{Error, Result};
@@ -27,23 +30,182 @@ impl Codec {
 pub struct Decoder {
     decoder: Video,
     finished: bool,
+    _hw_device: Option<HwDevice>,
+}
+
+struct HwDevice(*mut ffmpeg::ffi::AVBufferRef);
+
+unsafe impl Send for HwDevice {}
+
+impl Drop for HwDevice {
+    fn drop(&mut self) {
+        unsafe { ffmpeg::ffi::av_buffer_unref(&mut self.0) };
+    }
+}
+
+/// Picks the first hardware format offered by libavcodec, otherwise keeps
+/// software decoding. FFmpeg calls this whenever the stream format is probed.
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn select_vaapi_format(
+    _context: *mut ffmpeg::ffi::AVCodecContext,
+    formats: *const ffmpeg::ffi::AVPixelFormat,
+) -> ffmpeg::ffi::AVPixelFormat {
+    use ffmpeg::ffi::AVPixelFormat;
+    if formats.is_null() {
+        return AVPixelFormat::AV_PIX_FMT_NONE;
+    }
+    let mut current = formats;
+    unsafe {
+        while *current != AVPixelFormat::AV_PIX_FMT_NONE {
+            if *current == AVPixelFormat::AV_PIX_FMT_VAAPI {
+                return AVPixelFormat::AV_PIX_FMT_VAAPI;
+            }
+            current = current.add(1);
+        }
+    }
+    // Hardware-only path: never silently select a software pixel format.
+    AVPixelFormat::AV_PIX_FMT_NONE
 }
 
 impl Decoder {
+    /// Software decoder (reference/tests only). The application pipeline uses
+    /// [`Self::new_hwaccel`] and never falls back to this path.
     pub fn new(codec: Codec) -> Result<Self> {
+        Self::open(codec, false)
+    }
+
+    /// Opens a **strictly hardware-accelerated** decoder (VA-API on Linux).
+    /// Returns an error instead of falling back to software if hardware
+    /// acceleration is unavailable or cannot be initialized.
+    pub fn new_hwaccel(codec: Codec) -> Result<Self> {
+        Self::open(codec, true)
+    }
+
+    fn open(codec: Codec, require_hw: bool) -> Result<Self> {
         ffmpeg::init()?;
         let found = ffmpeg::codec::decoder::find(codec.id()).ok_or(Error::Unavailable(codec))?;
-        let mut options = Dictionary::new();
-        options.set("flags", "low_delay");
-        options.set("threads", "1");
-        let decoder = ffmpeg::codec::context::Context::new()
-            .decoder()
-            .open_as_with(found, options)?
-            .video()?;
+        let options = Dictionary::new();
+        let mut context = ffmpeg::codec::context::Context::new();
+        let mut hw_device: Option<HwDevice> = None;
+
+        if require_hw {
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err(Error::HardwareAcceleration(format!(
+                    "no hardware decoder is implemented for {codec:?} on this OS"
+                )));
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if codec != Codec::H264 {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "VA-API hardware decode is only wired for H.264, not {codec:?}"
+                    )));
+                }
+                if std::env::var_os("SHUTTERCAST_DISABLE_HWACCEL").is_some() {
+                    return Err(Error::HardwareAcceleration(
+                        "disabled by SHUTTERCAST_DISABLE_HWACCEL".into(),
+                    ));
+                }
+                if !std::path::Path::new("/dev/dri/renderD128").exists() {
+                    return Err(Error::HardwareAcceleration(
+                        "no /dev/dri/renderD128 VA-API render node".into(),
+                    ));
+                }
+                // Haswell-class iGPUs are only supported by the legacy i965
+                // driver. libva otherwise probes iHD first and logs a noisy
+                // `iHD_drv_video.so init failed` before falling back; select
+                // i965 up front when both drivers are installed.
+                let dirs = [
+                    "/usr/lib/x86_64-linux-gnu/dri",
+                    "/usr/lib64/dri",
+                    "/usr/lib/dri",
+                    "/usr/lib/aarch64-linux-gnu/dri",
+                ];
+                let exists = |name: &str| {
+                    dirs.iter()
+                        .any(|dir| std::path::Path::new(dir).join(name).exists())
+                };
+                if std::env::var_os("LIBVA_DRIVER_NAME").is_none()
+                    && exists("i965_drv_video.so")
+                    && exists("iHD_drv_video.so")
+                {
+                    // SAFETY: process-wide env write before decoding starts;
+                    // no other thread is reading LIBVA_DRIVER_NAME yet.
+                    unsafe { std::env::set_var("LIBVA_DRIVER_NAME", "i965") };
+                }
+                let mut device: *mut ffmpeg::ffi::AVBufferRef = std::ptr::null_mut();
+                let mut rc = unsafe {
+                    ffmpeg::ffi::av_hwdevice_ctx_create(
+                        &mut device,
+                        ffmpeg::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+                        c"/dev/dri/renderD128".as_ptr(),
+                        std::ptr::null_mut(),
+                        0,
+                    )
+                };
+                if (rc < 0 || device.is_null())
+                    && exists("i965_drv_video.so")
+                    && std::env::var("LIBVA_DRIVER_NAME").unwrap_or_default() != "i965"
+                {
+                    // Retry with the legacy driver when the inherited selection
+                    // (e.g. iHD on Haswell) cannot initialise. Still hardware-only.
+                    unsafe {
+                        device = std::ptr::null_mut();
+                        std::env::set_var("LIBVA_DRIVER_NAME", "i965");
+                        rc = ffmpeg::ffi::av_hwdevice_ctx_create(
+                            &mut device,
+                            ffmpeg::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+                            c"/dev/dri/renderD128".as_ptr(),
+                            std::ptr::null_mut(),
+                            0,
+                        );
+                    }
+                }
+                if rc < 0 || device.is_null() {
+                    return Err(Error::HardwareAcceleration(format!(
+                        "cannot open a VA-API device on /dev/dri/renderD128 (ffmpeg error {rc})"
+                    )));
+                }
+                unsafe {
+                    let ctx = context.as_mut_ptr();
+                    (*ctx).hw_device_ctx = ffmpeg::ffi::av_buffer_ref(device);
+                    (*ctx).get_format = Some(select_vaapi_format);
+                }
+                hw_device = Some(HwDevice(device));
+            }
+        } else {
+            // Hardware encoders emit a single slice per frame, so slice threading
+            // does not parallelise decode. Frame threading gives each pixel row a
+            // full core and costs only a small buffered-frame delay, which keeps
+            // the reference decoder fast in tests.
+            let count = std::thread::available_parallelism()
+                .map_or(2, |n| n.get())
+                .clamp(2, 4);
+            context.set_threading(threading::Config {
+                kind: threading::Type::Frame,
+                count,
+            });
+        }
+        let decoder = match context.decoder().open_as_with(found, options) {
+            Ok(decoder) => decoder.video()?,
+            Err(err) if require_hw => {
+                return Err(Error::HardwareAcceleration(format!(
+                    "cannot open the VA-API decoder: {err}"
+                )));
+            }
+            Err(err) => return Err(err.into()),
+        };
         Ok(Self {
             decoder,
             finished: false,
+            _hw_device: hw_device,
         })
+    }
+
+    /// True when this decoder opened with a hardware device (VA-API).
+    pub fn is_hardware_accelerated(&self) -> bool {
+        self._hw_device.is_some()
     }
 
     pub fn push(&mut self, data: &[u8], pts: i64) -> Result<Vec<frame::Video>> {
@@ -67,6 +229,19 @@ impl Decoder {
         }
     }
 
+    /// Non-terminal decoder reset for `FLAG_DISCONT` (G03): flushes upstream
+    /// `avcodec_flush_buffers` without sending EOF, so the decoder stays usable
+    /// for subsequent frames in the same stream.
+    pub fn reset(&mut self) -> Result<()> {
+        // Frame threading keeps a small pipeline of in-flight frames; emit any
+        // that are already complete before flushing the rest (bounded loss).
+        let _ = self.drain();
+        self.decoder.flush();
+        Ok(())
+    }
+
+    /// Terminal finish: sends EOF and drains buffered frames. Do not call
+    /// mid-stream; use [`Self::reset`] for discontinuity recovery.
     pub fn flush(&mut self) -> Result<Vec<frame::Video>> {
         if !self.finished {
             self.decoder.send_eof()?;
@@ -80,13 +255,53 @@ impl Decoder {
         loop {
             let mut holder = frame::Video::empty();
             match self.decoder.receive_frame(&mut holder) {
-                Ok(()) => frames.push(holder),
+                Ok(()) => {
+                    let holder = transfer_from_hw(holder)?;
+                    frames.push(normalize_full_range(holder));
+                }
                 Err(err) if is_again(&err) || matches!(err, ffmpeg::Error::Eof) => break,
                 Err(err) => return Err(err.into()),
             }
         }
         Ok(frames)
     }
+}
+
+/// FFmpeg 8 deprecates the `YUVJ*` pixel formats: the decoder still emits them
+/// for full-range bitstreams, but swscale warns about them and `Converter::orient`
+/// would run an unnecessary full-frame range conversion for every picture.
+/// `YUVJ*` and `YUV*` have identical memory layouts, so normalise the format and
+/// carry the full range explicitly in `AVFrame.color_range`.
+fn normalize_full_range(mut frame: frame::Video) -> frame::Video {
+    let pixel = match frame.format() {
+        Pixel::YUVJ420P => Pixel::YUV420P,
+        Pixel::YUVJ422P => Pixel::YUV422P,
+        Pixel::YUVJ444P => Pixel::YUV444P,
+        _ => return frame,
+    };
+    frame.set_format(pixel);
+    frame.set_color_range(color::Range::JPEG);
+    frame
+}
+
+/// Copies a VA-API surface to a CPU-readable frame (`NV12`) for the existing
+/// converter pipeline. Returns the frame unchanged when it is already software.
+fn transfer_from_hw(holder: frame::Video) -> Result<frame::Video> {
+    #[cfg(target_os = "linux")]
+    if holder.format() == Pixel::VAAPI {
+        let mut software = frame::Video::empty();
+        let rc = unsafe {
+            ffmpeg::ffi::av_hwframe_transfer_data(software.as_mut_ptr(), holder.as_ptr(), 0)
+        };
+        if rc < 0 {
+            return Err(ffmpeg::Error::from(rc).into());
+        }
+        software.set_pts(holder.pts());
+        software.set_color_space(holder.color_space());
+        software.set_color_range(holder.color_range());
+        return Ok(software);
+    }
+    Ok(holder)
 }
 
 fn is_again(err: &ffmpeg::Error) -> bool {

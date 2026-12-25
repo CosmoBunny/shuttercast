@@ -296,6 +296,56 @@ fn converts_small_pictures_to_packed_formats() {
 }
 
 #[test]
+fn discont_reset_is_non_terminal_mid_stream() {
+    let mut decoder = Decoder::new(Codec::H264).unwrap();
+    let units = h264_access_units(FIXTURE);
+    assert_eq!(units.len(), FRAMES);
+    let mut decoded = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        if index == 6 {
+            // G03: avcodec_flush_buffers is non-terminal; decode continues.
+            decoder.reset().unwrap();
+        }
+        decoded.extend(decoder.push(unit, index as i64).unwrap());
+    }
+    decoded.extend(decoder.flush().unwrap());
+    // Frame threading keeps a few frames in flight; a mid-stream reset may
+    // drop those (bounded) frames, but must keep the decoder usable and deliver
+    // the remaining pictures in order through the final frame.
+    assert!(
+        decoded.len() >= FRAMES - 3,
+        "reset must not kill the decoder (decoded {})",
+        decoded.len()
+    );
+    assert_eq!(decoded.last().unwrap().pts(), Some((FRAMES - 1) as i64));
+    assert!(
+        decoded
+            .windows(2)
+            .all(|pair| pair[0].pts().unwrap() < pair[1].pts().unwrap()),
+        "decoded PTS must stay ordered across a reset"
+    );
+}
+
+#[test]
 fn unknown_codecs_are_reported() {
     assert!(Decoder::new(Codec::H264).is_ok());
+}
+
+#[test]
+fn hardware_decode_when_available_decodes_the_fixture() {
+    // The application path is strict hardware-only; on hosts without VA-API
+    // (e.g. CI containers) new_hwaccel returns an error and this test skips.
+    let Ok(mut decoder) = Decoder::new_hwaccel(Codec::H264) else {
+        return;
+    };
+    let units = h264_access_units(FIXTURE);
+    let mut decoded = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        decoded.extend(decoder.push(unit, index as i64).unwrap());
+    }
+    decoded.extend(decoder.flush().unwrap());
+    assert_eq!(decoded.len(), FRAMES);
+    assert_eq!(decoded[0].width(), WIDTH as u32);
+    assert_eq!(decoded[0].height(), HEIGHT as u32);
+    assert_eq!(decoded.last().unwrap().pts(), Some((FRAMES - 1) as i64));
 }

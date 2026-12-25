@@ -1,3 +1,5 @@
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::*;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -7,8 +9,6 @@ use ffmpeg::software::scaling::{Context as Scaler, Flags};
 use ffmpeg::{color, ffi};
 
 use crate::{Error, Result};
-
-const BLOCK: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Matrix {
@@ -45,8 +45,19 @@ impl Scalers {
         target: Pixel,
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        let width = source.width();
-        let height = source.height();
+        self.convert_to_size(source, target, source.width(), source.height(), out)
+    }
+
+    /// Converts `source` to packed `target` bytes at an explicit `(width, height)`,
+    /// allowing a single-pass resize + pixel format conversion.
+    pub fn convert_to_size(
+        &mut self,
+        source: &frame::Video,
+        target: Pixel,
+        width: u32,
+        height: u32,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
         let row = width as usize * bytes_per_pixel(target)?;
         let destination = self
             .targets
@@ -314,29 +325,232 @@ fn transform_plane(
                 ));
             }
         }
-        90 => {
-            for y0 in (0..height).step_by(BLOCK) {
-                let block = BLOCK.min(height - y0);
-                for x in 0..width {
-                    let source_x = if mirror { width - 1 - x } else { x };
-                    let base = x * target_stride + (height - 1 - y0);
-                    for k in 0..block {
-                        target[base - k] = source[(y0 + k) * source_stride + source_x];
+        90 => rotate_plane(
+            source,
+            source_stride,
+            width,
+            height,
+            target,
+            target_stride,
+            true,
+            mirror,
+        ),
+        _ => rotate_plane(
+            source,
+            source_stride,
+            width,
+            height,
+            target,
+            target_stride,
+            false,
+            mirror,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rotate_plane(
+    source: &[u8],
+    source_stride: usize,
+    width: usize,
+    height: usize,
+    target: &mut [u8],
+    target_stride: usize,
+    clockwise: bool,
+    mirror: bool,
+) {
+    let (base_row, step, reverse_rows, dst_col_offset) = match (clockwise, mirror) {
+        (true, false) => (0isize, 1isize, true, true),
+        (true, true) => (width as isize - 1, -1isize, true, true),
+        (false, false) => (width as isize - 1, -1isize, false, false),
+        (false, true) => (0isize, 1isize, false, false),
+    };
+    let dst_col = |y0: usize, bh: usize| {
+        if dst_col_offset { height - y0 - bh } else { y0 }
+    };
+    for y0 in (0..height).step_by(8) {
+        let bh = 8.min(height - y0);
+        for x0 in (0..width).step_by(8) {
+            let bw = 8.min(width - x0);
+            if bw == 8 && bh == 8 {
+                #[cfg(target_arch = "x86_64")]
+                // SAFETY: both planes are full `frame::Video` plane slices and
+                // every computed source/target offset is within their extents.
+                unsafe {
+                    transpose_8x8_tile(
+                        source.as_ptr().add(y0 * source_stride + x0),
+                        source_stride,
+                        target
+                            .as_mut_ptr()
+                            .offset((base_row + x0 as isize * step) * target_stride as isize)
+                            .add(dst_col(y0, bh)),
+                        target_stride,
+                        step,
+                        reverse_rows,
+                    );
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                for i in 0..bw {
+                    let row = (base_row + (i as isize) * step) as usize;
+                    for j in 0..bh {
+                        let sy = if reverse_rows {
+                            y0 + bh - 1 - j
+                        } else {
+                            y0 + j
+                        };
+                        target[row * target_stride + dst_col(y0, bh) + j] =
+                            source[sy * source_stride + x0 + i];
+                    }
+                }
+            } else {
+                // Edge tiles (dimensions not a multiple of 8): scalar transpose.
+                for i in 0..bw {
+                    let row = (base_row + (i as isize) * step) as usize;
+                    for j in 0..bh {
+                        let sy = if reverse_rows {
+                            y0 + bh - 1 - j
+                        } else {
+                            y0 + j
+                        };
+                        target[row * target_stride + dst_col(y0, bh) + j] =
+                            source[sy * source_stride + x0 + i];
                     }
                 }
             }
         }
-        _ => {
-            for y0 in (0..height).step_by(BLOCK) {
-                let block = BLOCK.min(height - y0);
-                for x in 0..width {
-                    let source_x = if mirror { width - 1 - x } else { x };
-                    let base = (width - 1 - x) * target_stride + y0;
-                    for k in 0..block {
-                        target[base + k] = source[(y0 + k) * source_stride + source_x];
-                    }
-                }
-            }
+    }
+}
+
+/// 8x8 byte transpose with SSE2 (baseline on x86_64, no runtime dispatch).
+/// `src` points at the 8x8 source tile, `dst` at target row `base_row` of the
+/// tile's first column; `dst_step` is `+1` or `-1` target rows per tile column.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn transpose_8x8_tile(
+    src: *const u8,
+    src_stride: usize,
+    dst: *mut u8,
+    dst_stride: usize,
+    dst_step: isize,
+    reverse_rows: bool,
+) {
+    // SAFETY: caller guarantees `src` and `dst` points to full 8x8 tiles with
+    // valid strides; all offsets stay within the plane allocations.
+    unsafe {
+        let row = |k: usize| -> *const u8 {
+            src.add((if reverse_rows { 7 - k } else { k }) * src_stride)
+        };
+        let r0 = _mm_loadl_epi64(row(0) as *const __m128i);
+        let r1 = _mm_loadl_epi64(row(1) as *const __m128i);
+        let r2 = _mm_loadl_epi64(row(2) as *const __m128i);
+        let r3 = _mm_loadl_epi64(row(3) as *const __m128i);
+        let r4 = _mm_loadl_epi64(row(4) as *const __m128i);
+        let r5 = _mm_loadl_epi64(row(5) as *const __m128i);
+        let r6 = _mm_loadl_epi64(row(6) as *const __m128i);
+        let r7 = _mm_loadl_epi64(row(7) as *const __m128i);
+
+        let a0 = _mm_unpacklo_epi8(r0, r1);
+        let a1 = _mm_unpacklo_epi8(_mm_srli_si128::<4>(r0), _mm_srli_si128::<4>(r1));
+        let a2 = _mm_unpacklo_epi8(r2, r3);
+        let a3 = _mm_unpacklo_epi8(_mm_srli_si128::<4>(r2), _mm_srli_si128::<4>(r3));
+        let a4 = _mm_unpacklo_epi8(r4, r5);
+        let a5 = _mm_unpacklo_epi8(_mm_srli_si128::<4>(r4), _mm_srli_si128::<4>(r5));
+        let a6 = _mm_unpacklo_epi8(r6, r7);
+        let a7 = _mm_unpacklo_epi8(_mm_srli_si128::<4>(r6), _mm_srli_si128::<4>(r7));
+
+        let b0 = _mm_unpacklo_epi16(a0, a2);
+        let b1 = _mm_unpacklo_epi16(a1, a3);
+        let b2 = _mm_unpacklo_epi16(a4, a6);
+        let b3 = _mm_unpacklo_epi16(a5, a7);
+
+        let c01 = _mm_unpacklo_epi32(b0, b2);
+        let c23 = _mm_unpackhi_epi32(b0, b2);
+        let c45 = _mm_unpacklo_epi32(b1, b3);
+        let c67 = _mm_unpackhi_epi32(b1, b3);
+        let columns = [
+            c01,
+            _mm_srli_si128::<8>(c01),
+            c23,
+            _mm_srli_si128::<8>(c23),
+            c45,
+            _mm_srli_si128::<8>(c45),
+            c67,
+            _mm_srli_si128::<8>(c67),
+        ];
+        for (k, column) in columns.iter().enumerate() {
+            _mm_storel_epi64(
+                dst.offset(k as isize * dst_step * dst_stride as isize) as *mut __m128i,
+                *column,
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn convert_to_size_downscales_yuv420p_to_rgba_and_reuses_cached_scaler() {
+        let source = {
+            let mut frame = frame::Video::new(Pixel::YUV420P, 1920, 1080);
+            frame.data_mut(0).fill(128);
+            frame.data_mut(1).fill(128);
+            frame.data_mut(2).fill(128);
+            frame.set_color_space(color::Space::BT709);
+            frame
+        };
+        let mut scalers = Scalers::new();
+        let mut out = vec![0xAA; 7];
+        for _ in 0..2 {
+            scalers
+                .convert_to_size(&source, Pixel::RGBA, 960, 540, &mut out)
+                .expect("single-pass downscale to RGBA succeeds");
+            assert_eq!(out.len(), 960 * 540 * 4);
+            assert!(
+                out.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| (110..=146).contains(&pixel[0]))
+            );
+            assert_eq!(scalers.contexts.len(), 1);
+            assert_eq!(scalers.targets.len(), 1);
+        }
+        let key = Key {
+            source: Pixel::YUV420P as i32,
+            source_width: 1920,
+            source_height: 1080,
+            target: Pixel::RGBA as i32,
+            target_width: 960,
+            target_height: 540,
+            matrix: Matrix::for_frame(&source),
+        };
+        assert!(scalers.contexts.contains_key(&key));
+        assert!(
+            scalers
+                .targets
+                .contains_key(&(Pixel::RGBA as i32, 960, 540))
+        );
+    }
+
+    #[test]
+    fn convert_uses_source_dimensions() {
+        let mut source = frame::Video::new(Pixel::YUV420P, 64, 48);
+        source.data_mut(0).fill(128);
+        source.data_mut(1).fill(128);
+        source.data_mut(2).fill(128);
+        let mut scalers = Scalers::new();
+        let mut out = Vec::new();
+        scalers
+            .convert(&source, Pixel::RGBA, &mut out)
+            .expect("conversion succeeds");
+        assert_eq!(out.len(), 64 * 48 * 4);
+        assert_eq!(scalers.contexts.len(), 1);
+        assert!(
+            scalers
+                .contexts
+                .keys()
+                .any(|key| key.target_width == 64 && key.target_height == 48)
+        );
     }
 }
