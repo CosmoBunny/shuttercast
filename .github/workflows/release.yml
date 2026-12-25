@@ -159,7 +159,12 @@ jobs:
             queue="$next"
           done
           for lib in $all; do
-            cp -L "$lib" "dist/Shuttercast.app/Contents/Frameworks/$(basename "$lib")"
+            name=$(basename "$lib")
+            dest="dist/Shuttercast.app/Contents/Frameworks/$name"
+            if [ ! -e "$dest" ]; then
+              cp -L "$lib" "$dest"
+            fi
+            chmod u+w "$dest"
           done
           install_name_tool -add_rpath "@executable_path/../Frameworks" \
             dist/Shuttercast.app/Contents/MacOS/shuttercast || true
