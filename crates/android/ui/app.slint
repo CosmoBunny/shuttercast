@@ -82,6 +82,29 @@ component Choice inherits Rectangle {
     }
 }
 
+component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+    width: 52px;
+    height: 30px;
+    border-radius: 15px;
+    background: root.checked ? #4f8cff : #2a3142;
+    touch := TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    Rectangle {
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: #ffffff;
+    }
+}
+
 component FieldLabel inherits Text {
     color: #8b93a7;
     font-size: 12px;
@@ -108,6 +131,10 @@ export component AppWindow inherits Window {
     in-out property <bool> prompt-visible: false;
     in-out property <string> prompt-name: "";
     in-out property <string> prompt-code: "";
+    in-out property <string> pairing-code: "------";
+    in-out property <bool> settings-visible: false;
+    in-out property <int> max-connections-index: 2;
+    in-out property <bool> advertise: true;
 
     callback toggle-requested();
     callback settings-changed();
@@ -115,15 +142,57 @@ export component AppWindow inherits Window {
     callback forget-requested(string);
     callback prompt-accepted();
     callback prompt-rejected();
+    callback code-tick();
+    callback settings-open-requested();
+    callback settings-closed();
+    callback max-connections-changed(int);
+    callback advertise-changed(bool);
+
+    Timer {
+        interval: 1000ms;
+        running: root.running || root.streaming;
+        triggered => {
+            root.code-tick();
+        }
+    }
+
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.settings-visible) {
+                root.settings-visible = false;
+                root.settings-closed();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     VerticalLayout {
         padding: 24px;
         spacing: 16px;
-        Text {
-            text: "Shuttercast";
-            font-size: 28px;
-            font-weight: 700;
-            color: #f2f4f8;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "Shuttercast";
+                font-size: 28px;
+                font-weight: 700;
+                color: #f2f4f8;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            SmallPill {
+                text: "Settings";
+                clicked => {
+                    root.settings-open-requested();
+                    root.settings-visible = true;
+                }
+            }
         }
         HorizontalLayout {
             spacing: 10px;
@@ -239,6 +308,36 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        if root.running || root.streaming: Rectangle {
+            border-radius: 16px;
+            background: #171b24;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: "PAIRING CODE";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #5d6578;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.pairing-code;
+                    font-size: 40px;
+                    font-weight: 700;
+                    color: #4f8cff;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Enter this code on the computer. It changes every 5 minutes.";
+                    font-size: 12px;
+                    color: #8b93a7;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
         Pill {
             text: root.running ? "Stop" : "Start";
             primary: !root.running;
@@ -310,6 +409,80 @@ export component AppWindow inherits Window {
                     color: #5d6578;
                     font-size: 13px;
                     wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.settings-visible: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000aa;
+        TouchArea { }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 48px, 340px);
+            height: 380px;
+            border-radius: 16px;
+            background: #171b24;
+            border-width: 1px;
+            border-color: #262c3a;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: "Settings";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: #f2f4f8;
+                }
+                FieldLabel {
+                    text: "Max connections";
+                }
+                Choice {
+                    model: ["1 computer", "2 computers", "4 computers", "8 computers"];
+                    current-index <=> root.max-connections-index;
+                    changed => {
+                        root.max-connections-changed(root.max-connections-index);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Advertise on LAN";
+                            font-size: 15px;
+                            color: #e6e9ef;
+                        }
+                        Text {
+                            text: "mDNS advertisement; turn off to connect only by IP/port";
+                            font-size: 11px;
+                            color: #8b93a7;
+                            wrap: word-wrap;
+                        }
+                    }
+                    ToggleSwitch {
+                        checked <=> root.advertise;
+                        toggled(on) => {
+                            root.advertise-changed(on);
+                        }
+                    }
+                }
+                Text {
+                    text: "Pairing code refreshes every 5 minutes";
+                    font-size: 12px;
+                    color: #8b93a7;
+                    wrap: word-wrap;
+                }
+                Pill {
+                    text: "Close";
+                    clicked => {
+                        root.settings-visible = false;
+                        root.settings-closed();
+                    }
                 }
             }
         }

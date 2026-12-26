@@ -20,6 +20,14 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::{Config, Store};
 
+fn parse_pair_code(value: &str) -> std::result::Result<String, String> {
+    if value.len() == 6 && value.chars().all(|c| c.is_ascii_digit()) {
+        Ok(value.to_string())
+    } else {
+        Err("pairing code must be exactly 6 digits".into())
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "shuttercast",
@@ -61,6 +69,9 @@ struct Options {
     /// Trust a phone that has not been paired before
     #[arg(long)]
     accept_new: bool,
+    /// Enter the 6-digit pairing code shown on the phone (use with --accept-new)
+    #[arg(long, value_name = "CODE", value_parser = parse_pair_code)]
+    pair_code: Option<String>,
     /// Stop after this many seconds
     #[arg(long, value_name = "SECONDS")]
     duration: Option<u64>,
@@ -285,12 +296,18 @@ async fn stream_headless(
         trust: store.trust.clone(),
     };
     let accept_new = options.accept_new;
+    let pair_code = options.pair_code.clone();
     let mut receiver = Receiver::connect(receiver_config, connect_options, move |hello, code| {
         if accept_new {
-            tracing::info!(device = %hello.device_name, code, "trusting this phone from now on");
-            PairingDecision::Accept
+            if let Some(pair_code) = pair_code {
+                tracing::info!(device = %hello.device_name, code = %pair_code, "trusting this phone from now on");
+                PairingDecision::AcceptWithCode(pair_code)
+            } else {
+                tracing::info!(device = %hello.device_name, "trusting this phone from now on");
+                PairingDecision::Accept
+            }
         } else {
-            tracing::error!(device = %hello.device_name, code, "this phone is not paired yet, check the code and rerun with --accept-new");
+            tracing::error!(device = %hello.device_name, code, "this phone is not paired yet, check the code and rerun with --accept-new --pair-code <CODE>");
             PairingDecision::Reject
         }
     })
@@ -409,6 +426,21 @@ mod tests {
             assert_eq!(options.playout_fps_cap, Some(fps));
         }
         assert!(Options::try_parse_from(["shuttercast", "--playout-fps-cap", "-1"]).is_err());
+    }
+
+    #[test]
+    fn cli_accepts_six_digit_pair_code() {
+        let options =
+            Options::try_parse_from(["shuttercast", "--accept-new", "--pair-code", "123456"])
+                .unwrap();
+        assert!(options.accept_new);
+        assert_eq!(options.pair_code.as_deref(), Some("123456"));
+        for invalid in ["12345", "1234567", "12345a", ""] {
+            assert!(
+                Options::try_parse_from(["shuttercast", "--pair-code", invalid]).is_err(),
+                "{invalid} is not a 6-digit code"
+            );
+        }
     }
 
     #[test]

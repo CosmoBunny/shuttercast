@@ -95,9 +95,10 @@ pub struct ConnectOptions {
     pub timeout: Duration,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairingDecision {
     Accept,
+    AcceptWithCode(String),
     Reject,
 }
 
@@ -224,30 +225,44 @@ impl Receiver {
             .unwrap()
             .take()
             .ok_or_else(|| Error::Tls("the sender did not present a certificate".into()))?;
-        match config.trust.pinned_fingerprint(&hello.device_id) {
+        let mut pin_after_approval = false;
+        let pair_code = match config.trust.pinned_fingerprint(&hello.device_id) {
             Some(pinned) if pinned != fingerprint => return Err(Error::Untrusted),
-            Some(_) => {}
+            Some(_) => None,
             None => {
-                let code = crypto::pairing_code(&fingerprint);
-                if confirm(&hello, &code) == PairingDecision::Reject {
-                    return Err(Error::PairingRejected(
-                        "the code was not confirmed on the computer".into(),
-                    ));
-                }
-                config
-                    .trust
-                    .pin_with_name(&hello.device_id, &hello.device_name, fingerprint);
+                let decision = confirm(&hello, "");
+                let code = match decision {
+                    PairingDecision::Accept => None,
+                    PairingDecision::AcceptWithCode(code) => Some(code),
+                    PairingDecision::Reject => {
+                        return Err(Error::PairingRejected(
+                            "the code was not confirmed on the computer".into(),
+                        ));
+                    }
+                };
+                // Only pin after the phone accepts the rotating code. Pinning
+                // before a rejected pair_request would make the next attempt
+                // skip the code prompt while the phone still requires it.
+                pin_after_approval = true;
+                code
             }
-        }
+        };
 
         let request = PairRequest {
             client_id: config.client_id.clone(),
             client_name: config.client_name.clone(),
             protocol: PROTOCOL_VERSION,
+            code: pair_code,
         };
         control::write_message(&mut writer, &Message::PairRequest(request)).await?;
         match read_message(&mut records, &mut reader, APPROVAL_TIMEOUT).await? {
-            Message::PairResult(result) if result.approved => {}
+            Message::PairResult(result) if result.approved => {
+                if pin_after_approval {
+                    config
+                        .trust
+                        .pin_with_name(&hello.device_id, &hello.device_name, fingerprint);
+                }
+            }
             Message::PairResult(result) => {
                 return Err(Error::PairingRejected(
                     result

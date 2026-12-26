@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use shuttercast_core::DEFAULT_PORT;
 use shuttercast_core::clock::monotonic_us;
-use shuttercast_core::control::{CameraState, PairRequest};
+use shuttercast_core::control::CameraState;
+use shuttercast_core::crypto::DEFAULT_PAIRING_CODE_ROTATION_SECS;
 use shuttercast_core::sender::{ApprovalPolicy, ClientApproval, Sender, SenderConfig, SenderEvent};
 use shuttercast_core::session::{
     CameraInfo, QualityProfile, VideoCapability, VideoCodec, VideoConfig,
@@ -21,8 +22,25 @@ use crate::bridge;
 use crate::log_to_logcat;
 use crate::{AppWindow, ClientItem};
 
+#[cfg(test)]
 const DECISION_TIMEOUT: Duration = Duration::from_secs(120);
 const NAME_LIMIT: usize = 64;
+const MAX_CONNECTIONS_OPTIONS: [usize; 4] = [1, 2, 4, 8];
+const DEFAULT_MAX_CONNECTIONS: usize = 4;
+
+fn max_connections_index(max_connections: usize) -> i32 {
+    MAX_CONNECTIONS_OPTIONS
+        .iter()
+        .position(|&count| count == max_connections)
+        .unwrap_or(2) as i32
+}
+
+fn max_connections_for_index(index: i32) -> usize {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| MAX_CONNECTIONS_OPTIONS.get(index).copied())
+        .unwrap_or(DEFAULT_MAX_CONNECTIONS)
+}
 
 pub struct StartConfig {
     pub files_dir: PathBuf,
@@ -35,6 +53,8 @@ pub struct StartConfig {
 struct Settings {
     cameras: Vec<CameraInfo>,
     camera: usize,
+    max_connections: usize,
+    advertise: bool,
 }
 
 struct FileClients {
@@ -143,18 +163,21 @@ fn clean_name(name: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 struct Pending {
     id: u64,
     client_name: String,
     reply: Reply<bool>,
 }
 
+#[allow(dead_code)]
 #[derive(Default)]
 struct Prompts {
     next_id: AtomicU64,
     queue: Mutex<VecDeque<Pending>>,
 }
 
+#[allow(dead_code)]
 impl Prompts {
     fn ask(&self, client_name: &str) -> (u64, Receiver<bool>) {
         let (reply, decision) = std::sync::mpsc::channel();
@@ -195,6 +218,7 @@ impl Prompts {
     }
 }
 
+#[cfg(test)]
 fn decide(decision: Receiver<bool>, timeout: Duration) -> bool {
     matches!(decision.recv_timeout(timeout), Ok(true))
 }
@@ -211,6 +235,7 @@ struct Phone {
     stream: Mutex<Option<VideoConfig>>,
     camera_state: Mutex<CameraState>,
     identity: Mutex<Option<Identity>>,
+    pairing_code: Mutex<String>,
     clients: Arc<FileClients>,
     prompts: Prompts,
     client_name: Mutex<String>,
@@ -259,7 +284,10 @@ fn phone(config: StartConfig) -> Arc<Phone> {
                 settings: Mutex::new(Settings {
                     cameras: initial_cameras,
                     camera: 0,
+                    max_connections: DEFAULT_MAX_CONNECTIONS,
+                    advertise: true,
                 }),
+                pairing_code: Mutex::new("------".to_string()),
                 stream: Mutex::new(None),
                 camera_state: Mutex::new(CameraState {
                     camera_id: String::new(),
@@ -443,7 +471,7 @@ pub fn run_ui() {
         let streaming = stream.is_some();
         let stats = stream.as_ref().map(summary).unwrap_or_default();
         let client_name = phone.client_name.lock().unwrap().clone();
-        let (names, selected) = {
+        let (names, selected, max_connections_index, advertise) = {
             let settings = phone.settings.lock().unwrap();
             (
                 settings
@@ -452,7 +480,16 @@ pub fn run_ui() {
                     .map(|camera| SharedString::from(camera.label.as_str()))
                     .collect::<Vec<_>>(),
                 settings.camera as i32,
+                max_connections_index(settings.max_connections),
+                settings.advertise,
             )
+        };
+        let pairing_code = match phone.current_pairing_code() {
+            Some(code) => {
+                *phone.pairing_code.lock().unwrap() = code.clone();
+                code
+            }
+            None => phone.pairing_code.lock().unwrap().clone(),
         };
         phone.update(move |ui| {
             ui.set_address(address.into());
@@ -461,6 +498,10 @@ pub fn run_ui() {
             ui.set_streaming(streaming);
             ui.set_client_name(client_name.into());
             ui.set_stats(stats.into());
+            ui.set_pairing_code(pairing_code.into());
+            ui.set_max_connections_index(max_connections_index);
+            ui.set_advertise(advertise);
+            ui.set_settings_visible(false);
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
             ui.set_selected_camera(selected);
             ui.set_status(
@@ -500,6 +541,16 @@ pub fn run_ui() {
         ui.on_prompt_accepted(move || phone.resolve_prompt(true));
         let phone = PHONE.get().expect("the phone is initialised").clone();
         ui.on_prompt_rejected(move || phone.resolve_prompt(false));
+        let phone = PHONE.get().expect("the phone is initialised").clone();
+        ui.on_code_tick(move || phone.refresh_pairing_code());
+        let phone = PHONE.get().expect("the phone is initialised").clone();
+        ui.on_settings_open_requested(move || phone.refresh_pairing_code());
+        let phone = PHONE.get().expect("the phone is initialised").clone();
+        ui.on_settings_closed(move || phone.refresh_pairing_code());
+        let phone = PHONE.get().expect("the phone is initialised").clone();
+        ui.on_max_connections_changed(move |index| phone.max_connections_changed(index));
+        let phone = PHONE.get().expect("the phone is initialised").clone();
+        ui.on_advertise_changed(move |on| phone.advertise_changed(on));
     }
     ui.run().expect("the event loop runs");
 }
@@ -553,15 +604,71 @@ impl Phone {
         self.update(move |ui| ui.set_computers(ModelRc::new(VecModel::from(items))));
     }
 
+    fn current_pairing_code(&self) -> Option<String> {
+        let identity = self.identity.lock().unwrap();
+        let identity = identity.as_ref()?;
+        match identity.current_pairing_code(DEFAULT_PAIRING_CODE_ROTATION_SECS) {
+            Ok(code) => Some(code),
+            Err(err) => {
+                tracing::warn!(%err, "cannot derive the pairing code");
+                None
+            }
+        }
+    }
+
+    fn refresh_pairing_code(&self) {
+        let Some(code) = self.current_pairing_code() else {
+            return;
+        };
+        {
+            let mut cached = self.pairing_code.lock().unwrap();
+            if *cached == code {
+                return;
+            }
+            *cached = code.clone();
+        }
+        self.update(move |ui| ui.set_pairing_code(code.into()));
+    }
+
+    fn restart_if_running(self: &Arc<Self>) {
+        if self.sender.lock().unwrap().is_some() {
+            let handle = self.runtime.handle().clone();
+            let phone = self.clone();
+            handle.spawn(async move {
+                phone.restart_sender().await;
+            });
+        }
+    }
+
+    fn max_connections_changed(self: &Arc<Self>, index: i32) {
+        let max_connections = max_connections_for_index(index);
+        let index = max_connections_index(max_connections);
+        {
+            let mut settings = self.settings.lock().unwrap();
+            if settings.max_connections == max_connections {
+                return;
+            }
+            settings.max_connections = max_connections;
+        }
+        self.update(move |ui| ui.set_max_connections_index(index));
+        self.restart_if_running();
+    }
+
+    fn advertise_changed(self: &Arc<Self>, on: bool) {
+        {
+            let mut settings = self.settings.lock().unwrap();
+            if settings.advertise == on {
+                return;
+            }
+            settings.advertise = on;
+        }
+        self.update(move |ui| ui.set_advertise(on));
+        self.restart_if_running();
+    }
+
     fn show_prompt(&self) {
         let name = self.prompts.next();
-        let code = self
-            .sender
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|sender| sender.pairing_code())
-            .unwrap_or_default();
+        let code = self.pairing_code.lock().unwrap().clone();
         self.update(move |ui| {
             ui.set_prompt_code(code.into());
             match name {
@@ -603,14 +710,13 @@ impl Phone {
             .unwrap()
             .clone()
             .expect("the identity exists");
-        let phone = self.clone();
-        let ask = move |request: &PairRequest| {
-            let (id, decision) = phone.prompts.ask(&request.client_name);
-            phone.show_prompt();
-            let accepted = tokio::task::block_in_place(|| decide(decision, DECISION_TIMEOUT));
-            phone.prompts.drop_expired(id);
-            phone.show_prompt();
-            accepted
+        let (cameras, max_connections, advertise) = {
+            let settings = self.settings.lock().unwrap();
+            (
+                settings.cameras.clone(),
+                settings.max_connections,
+                settings.advertise,
+            )
         };
         let config = SenderConfig {
             device_id: identity.fingerprint().map(hex).unwrap_or_default(),
@@ -620,9 +726,9 @@ impl Phone {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             bind: SocketAddr::new(IpAddr::from([0, 0, 0, 0]), DEFAULT_PORT),
             identity,
-            approval: ApprovalPolicy::Ask(Arc::new(ask)),
+            approval: ApprovalPolicy::Auto,
             clients: self.clients.clone(),
-            cameras: self.settings.lock().unwrap().cameras.clone(),
+            cameras,
             video: vec![VideoCapability {
                 codec: VideoCodec::H264,
                 max_width: 1920,
@@ -630,12 +736,14 @@ impl Phone {
                 max_fps: 60,
             }],
             audio: vec![],
-            advertise: true,
+            advertise,
             // G39: never advertise 0.0.0.0 when Wi-Fi is off; USB still works.
             advertise_address: {
                 let address = *self.advertise_address.lock().unwrap();
                 (!address.is_unspecified()).then_some(address)
             },
+            max_connections,
+            pairing_code_rotation_secs: DEFAULT_PAIRING_CODE_ROTATION_SECS,
         };
         let mut sender = Sender::start(config).await?;
         let events = sender.take_events().expect("the sender has an event queue");
@@ -644,6 +752,7 @@ impl Phone {
             ui.set_running(true);
             ui.set_status("Waiting for a computer to connect".into());
         });
+        self.refresh_pairing_code();
         let phone = self.clone();
         self.runtime.spawn(async move {
             phone.events(events).await;

@@ -53,6 +53,10 @@ pub struct PairRequest {
     pub client_id: String,
     pub client_name: String,
     pub protocol: u16,
+    /// Six-digit rotating code shown on the phone. `None` for already-paired
+    /// clients or legacy clients when the sender has rotation disabled.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +280,7 @@ mod tests {
                 client_id: "client".into(),
                 client_name: "Workstation".into(),
                 protocol: crate::PROTOCOL_VERSION,
+                code: Some("123456".into()),
             }),
             Message::PairResult(PairResult {
                 approved: false,

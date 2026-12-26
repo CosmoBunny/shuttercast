@@ -40,7 +40,6 @@ use crate::tls::{self, Identity};
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_QUEUED_FRAMES: usize = 8;
-const MAX_CONNECTIONS: usize = 8;
 const MIN_BITRATE_KBPS: u32 = 300;
 const MAX_BITRATE_KBPS: u32 = 100_000;
 /// Max v2 wire packet: `13 + 1200 + 16 = 1229` bytes, prefixed by `u16_be` on USB bulk.
@@ -105,6 +104,11 @@ pub struct SenderConfig {
     pub audio: Vec<AudioCapability>,
     pub advertise: bool,
     pub advertise_address: Option<IpAddr>,
+    /// Maximum simultaneous control connections accepted.
+    pub max_connections: usize,
+    /// Rotating pairing-code interval in seconds; 0 keeps the legacy static
+    /// fingerprint-derived code and does not require `PairRequest.code`.
+    pub pairing_code_rotation_secs: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -346,7 +350,6 @@ impl Sender {
                 Some(Advertiser::start(
                     &config.device_id,
                     &config.device_name,
-                    &crypto::pairing_code(&fingerprint),
                     &codecs,
                     address,
                     local_addr.port(),
@@ -401,7 +404,15 @@ impl Sender {
     }
 
     pub fn pairing_code(&self) -> String {
-        crypto::pairing_code(&self.shared.fingerprint)
+        if self.shared.config.pairing_code_rotation_secs == 0 {
+            crypto::pairing_code(&self.shared.fingerprint)
+        } else {
+            self.shared
+                .config
+                .identity
+                .current_pairing_code(self.shared.config.pairing_code_rotation_secs)
+                .unwrap_or_default()
+        }
     }
 
     /// Media listening port of the active UDP / USB bulk stream (`0` when idle).
@@ -527,7 +538,9 @@ async fn accept_loop(
                         continue;
                     }
                 };
-                if shared.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                if shared.connections.fetch_add(1, Ordering::SeqCst)
+                    >= shared.config.max_connections.max(1)
+                {
                     shared.connections.fetch_sub(1, Ordering::SeqCst);
                     drop(stream);
                     continue;
@@ -680,21 +693,41 @@ async fn handle(
                     expected: PROTOCOL_VERSION,
                 });
             }
-            let approved = shared.config.clients.is_approved(&request.client_id)
-                || match &shared.config.approval {
-                    ApprovalPolicy::Auto => {
-                        shared.config.clients.approve(&request.client_id);
-                        true
-                    }
-                    ApprovalPolicy::Ask(ask) => {
-                        let accepted = ask(&request);
-                        if accepted {
+            let already_paired = shared.config.clients.is_approved(&request.client_id);
+            let code_ok = if already_paired || shared.config.pairing_code_rotation_secs == 0 {
+                true
+            } else {
+                request.code.as_deref().is_some_and(|code| {
+                    crypto::verify_pairing_code(
+                        shared.config.identity.key_pem.as_bytes(),
+                        code,
+                        shared.config.pairing_code_rotation_secs,
+                        crypto::now_unix_secs(),
+                    )
+                })
+            };
+            let approved = already_paired
+                || (code_ok
+                    && match &shared.config.approval {
+                        ApprovalPolicy::Auto => {
                             shared.config.clients.approve(&request.client_id);
+                            true
                         }
-                        accepted
-                    }
-                };
-            let reason = (!approved).then(|| "declined on the phone".to_string());
+                        ApprovalPolicy::Ask(ask) => {
+                            let accepted = ask(&request);
+                            if accepted {
+                                shared.config.clients.approve(&request.client_id);
+                            }
+                            accepted
+                        }
+                    });
+            let reason = (!approved).then(|| {
+                if !code_ok {
+                    "invalid or expired pairing code".to_string()
+                } else {
+                    "declined on the phone".to_string()
+                }
+            });
             send(
                 writer,
                 &Message::PairResult(PairResult { approved, reason }),

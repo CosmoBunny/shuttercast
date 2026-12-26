@@ -39,6 +39,8 @@ pub struct Config {
     pub playout_fps_cap: u32,
     pub mirror: bool,
     pub auto_connect: bool,
+    #[serde(default)]
+    pub auto_scan: bool,
     pub last_address: String,
 }
 
@@ -58,6 +60,7 @@ impl Default for Config {
             playout_fps_cap: default_playout_fps_cap(),
             mirror: false,
             auto_connect: true,
+            auto_scan: false,
             last_address: String::new(),
         }
     }
@@ -418,11 +421,27 @@ mod tests {
         config.height = 360;
         config.mirror = true;
         config.auto_connect = false;
+        config.auto_scan = true;
         config.last_address = "192.168.1.20:4747".into();
         config.vcam_format = "yuyv".into();
         store.save(&config).unwrap();
         assert_eq!(store.config(), config);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_files_default_auto_scan_off() {
+        let config: Config = toml::from_str("vcam = \"none\"\n").unwrap();
+        assert!(!config.auto_scan);
+        assert!(!Config::default().auto_scan);
+    }
+
+    #[test]
+    fn explicit_auto_scan_values_are_preserved() {
+        let enabled: Config = toml::from_str("auto_scan = true\n").unwrap();
+        assert!(enabled.auto_scan);
+        let disabled: Config = toml::from_str("auto_scan = false\n").unwrap();
+        assert!(!disabled.auto_scan);
     }
 
     #[test]

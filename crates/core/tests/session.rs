@@ -48,6 +48,15 @@ fn video_config() -> VideoConfig {
 }
 
 async fn start_sender(identity: Identity, approval: ApprovalPolicy) -> Sender {
+    start_sender_with(identity, approval, 8, 0).await
+}
+
+async fn start_sender_with(
+    identity: Identity,
+    approval: ApprovalPolicy,
+    max_connections: usize,
+    pairing_code_rotation_secs: u64,
+) -> Sender {
     let config = SenderConfig {
         device_id: DEVICE_ID.into(),
         device_name: "Test Phone".into(),
@@ -68,6 +77,8 @@ async fn start_sender(identity: Identity, approval: ApprovalPolicy) -> Sender {
         audio: vec![],
         advertise: false,
         advertise_address: None,
+        max_connections,
+        pairing_code_rotation_secs,
     };
     Sender::start(config).await.unwrap()
 }
@@ -142,6 +153,7 @@ async fn raw_start(
             client_id: "b".repeat(32),
             client_name: "Raw Client".into(),
             protocol: PROTOCOL_VERSION,
+            code: None,
         }),
     )
     .await
@@ -190,7 +202,10 @@ async fn round_trip(transport: Transport) {
         options(sender.local_addr(), transport, media_addr),
         |hello, code| {
             assert_eq!(hello.device_name, "Test Phone");
-            assert_eq!(code.len(), 6);
+            assert!(
+                code.is_empty(),
+                "pairing code is never advertised or derived from fingerprint"
+            );
             PairingDecision::Accept
         },
     )
@@ -1140,6 +1155,7 @@ async fn v1_peer_is_rejected_with_unsupported_version() {
             client_id: "c".repeat(32),
             client_name: "v1 peer".into(),
             protocol: 1,
+            code: None,
         }),
     )
     .await
@@ -1370,6 +1386,7 @@ async fn goodbye_is_sent_before_close() {
             client_id: "e".repeat(32),
             client_name: "Goodbye Client".into(),
             protocol: PROTOCOL_VERSION,
+            code: None,
         }),
     )
     .await
@@ -1542,6 +1559,7 @@ async fn audio_config_is_rejected_cleanly() {
             client_id: "d".repeat(32),
             client_name: "Audio Test".into(),
             protocol: PROTOCOL_VERSION,
+            code: None,
         }),
     )
     .await
@@ -1705,4 +1723,37 @@ async fn a_declined_client_is_asked_again_next_time() {
         ));
     }
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rotating_code_pairing_rejects_wrong_code_without_pinning() {
+    let identity = Identity::generate("Shuttercast Test").unwrap();
+    let sender = start_sender_with(identity, ApprovalPolicy::Auto, 2, 300).await;
+    let good = sender.pairing_code();
+    assert_eq!(good.len(), 6);
+    assert!(good.bytes().all(|b| b.is_ascii_digit()));
+    let wrong = if good == "000000" { "000001" } else { "000000" };
+    let trust = Arc::new(MemoryTrustStore::default());
+    let rejected = Receiver::connect(
+        receiver_config(trust.clone()),
+        options(sender.local_addr(), Transport::Udp, None),
+        |_, _| PairingDecision::AcceptWithCode(wrong.into()),
+    )
+    .await;
+    assert!(matches!(
+        rejected,
+        Err(shuttercast_core::Error::PairingRejected(_))
+    ));
+    assert!(
+        trust.pinned_fingerprint(DEVICE_ID).is_none(),
+        "a rejected rotating code must not pin the device"
+    );
+    let accepted = Receiver::connect(
+        receiver_config(trust.clone()),
+        options(sender.local_addr(), Transport::Udp, None),
+        |_, _| PairingDecision::AcceptWithCode(good),
+    )
+    .await;
+    assert!(accepted.is_ok());
+    assert!(trust.pinned_fingerprint(DEVICE_ID).is_some());
 }

@@ -116,7 +116,9 @@ pub struct App {
     mirror: Arc<AtomicBool>,
     rotation: Arc<AtomicU8>,
     accept_new: bool,
+    pair_code: Option<String>,
     auto_connect: AtomicBool,
+    auto_scan: AtomicBool,
     auto_connect_tried: AtomicBool,
     last_address: Mutex<String>,
     usb_identities: Mutex<HashMap<String, String>>,
@@ -269,12 +271,18 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         mirror: Arc::new(AtomicBool::new(config.mirror)),
         rotation: Arc::new(AtomicU8::new(0)),
         accept_new: options.accept_new,
+        pair_code: options.pair_code.clone(),
         auto_connect: AtomicBool::new(config.auto_connect),
+        auto_scan: AtomicBool::new(config.auto_scan),
         auto_connect_tried: AtomicBool::new(false),
         last_address: Mutex::new(config.last_address.clone()),
         usb_identities: Mutex::new(HashMap::new()),
         active_usb_serial: Mutex::new(None),
-        browser: Mutex::new(Browser::start().ok()),
+        browser: Mutex::new(if config.auto_scan {
+            Browser::start().ok()
+        } else {
+            None
+        }),
         devices: Mutex::new(Vec::new()),
         history: Mutex::new(VecDeque::new()),
         events: Mutex::new(VecDeque::new()),
@@ -292,6 +300,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     );
 
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_settings_visible(false);
     ui.set_quality_options(ModelRc::new(VecModel::from(
         QualityProfile::ALL
             .iter()
@@ -307,6 +316,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.set_selected_bitrate(config.bitrate_index());
     ui.set_mirror(config.mirror);
     ui.set_auto_connect(config.auto_connect);
+    ui.set_auto_scan(config.auto_scan);
     ui.set_can_reconnect(!config.last_address.is_empty());
     let vcam_format = config.vcam_pixel_format();
     let (_, label, _) = pipeline::sinks(&config.vcam, None, vcam_format);
@@ -343,7 +353,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     });
     ui.on_pairing_accepted({
         let app = app.clone();
-        move || app.decide(PairingDecision::Accept)
+        move |code| app.decide(PairingDecision::AcceptWithCode(code.to_string()))
     });
     ui.on_pairing_rejected({
         let app = app.clone();
@@ -412,6 +422,18 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_auto_connect_changed({
         let app = app.clone();
         move |on| app.auto_connect_changed(on)
+    });
+    ui.on_auto_scan_changed({
+        let app = app.clone();
+        move |on| app.auto_scan_changed(on)
+    });
+    ui.on_settings_requested({
+        let app = app.clone();
+        move || app.set(|ui| ui.set_settings_visible(true))
+    });
+    ui.on_settings_closed({
+        let app = app.clone();
+        move || app.set(|ui| ui.set_settings_visible(false))
     });
     ui.on_copy_diagnostics({
         let app = app.clone();
@@ -540,16 +562,25 @@ impl App {
         if self.session.lock().unwrap().is_some() || self.connecting.load(Ordering::Relaxed) {
             return;
         }
-        let wifi = self
-            .browser
-            .lock()
-            .unwrap()
-            .as_mut()
-            .map(Browser::poll)
-            .unwrap_or_default();
+        let wifi = if self.auto_scan.load(Ordering::Relaxed) {
+            self.browser
+                .lock()
+                .unwrap()
+                .as_mut()
+                .map(Browser::poll)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let usb = tokio::task::spawn_blocking(usb::list)
             .await
             .unwrap_or_default();
+        // Auto-scan may have been switched off while adb was listing devices.
+        let wifi = if self.auto_scan.load(Ordering::Relaxed) {
+            wifi
+        } else {
+            Vec::new()
+        };
         let mut items: Vec<DeviceItem> = wifi
             .into_iter()
             .filter_map(|device| {
@@ -561,7 +592,6 @@ impl App {
                 Some(DeviceItem {
                     name: device.name.into(),
                     address: address.to_string().into(),
-                    code: device.code.into(),
                     kind: "wifi".into(),
                 })
             })
@@ -577,7 +607,6 @@ impl App {
         items.extend(usb.into_iter().map(|device| DeviceItem {
             name: device.model.into(),
             address: device.address.into(),
-            code: String::new().into(),
             kind: "usb".into(),
         }));
         {
@@ -627,13 +656,6 @@ impl App {
         let guard = ConnectingGuard(self.connecting.clone());
         let app = self.clone();
         self.handle.spawn(async move {
-            let waiting = app.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(4)).await;
-                if waiting.connecting.load(Ordering::Relaxed) {
-                    waiting.status("Waiting for the phone to approve this computer…");
-                }
-            });
             if let Err(err) = app.establish_target(target).await {
                 tracing::warn!(%err, "cannot start the stream");
                 app.status(format!("{err}"));
@@ -705,6 +727,7 @@ impl App {
         *self.pairing.lock().unwrap() = Some(decision_tx);
         let ui = self.ui.clone();
         let accept_new = self.accept_new;
+        let pair_code = self.pair_code.clone();
         let options = ConnectOptions {
             addr,
             transport,
@@ -718,15 +741,17 @@ impl App {
             client_name: config.client_name.clone(),
             trust: self.store.trust.clone(),
         };
-        let connected = Receiver::connect(receiver_config, options, move |hello, code| {
+        let connected = Receiver::connect(receiver_config, options, move |hello, _code| {
             if accept_new {
-                return PairingDecision::Accept;
+                return match pair_code {
+                    Some(code) => PairingDecision::AcceptWithCode(code),
+                    None => PairingDecision::Accept,
+                };
             }
             let name = SharedString::from(hello.device_name.as_str());
-            let code = SharedString::from(code);
             let _ = ui.upgrade_in_event_loop(move |ui| {
                 ui.set_pairing_device(name);
-                ui.set_pairing_code(code);
+                ui.set_pairing_code(String::new().into());
                 ui.set_pairing_visible(true);
             });
             // G09: bound `block_in_place(blocking_recv)` so an ignored pairing
@@ -1229,6 +1254,44 @@ impl App {
         let _ = self.store.save(&config);
     }
 
+    fn clear_wifi_devices(&self) {
+        let items = {
+            let mut current = self.devices.lock().unwrap();
+            let before = current.len();
+            current.retain(|device| device.kind != "wifi");
+            if current.len() == before {
+                return;
+            }
+            current.clone()
+        };
+        self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
+    }
+
+    fn auto_scan_changed(self: &Arc<Self>, on: bool) {
+        self.auto_scan.store(on, Ordering::Relaxed);
+        {
+            let mut config = self.config.lock().unwrap();
+            config.auto_scan = on;
+            let _ = self.store.save(&config);
+        }
+        if on {
+            let mut browser = self.browser.lock().unwrap();
+            if browser.is_none() {
+                *browser = Browser::start().ok();
+            }
+        } else {
+            let old = self.browser.lock().unwrap().take();
+            if let Some(browser) = old {
+                browser.stop();
+            }
+            self.clear_wifi_devices();
+        }
+        self.set(move |ui| ui.set_auto_scan(on));
+        let app = self.clone();
+        self.handle
+            .spawn(async move { app.refresh_devices().await });
+    }
+
     fn copy_diagnostics(&self) {
         let details = {
             let session = self.session.lock().unwrap();
@@ -1302,6 +1365,14 @@ mod tests {
         assert_eq!(
             wait_for_pairing(&rx, Duration::from_secs(1)),
             PairingDecision::Accept
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(PairingDecision::AcceptWithCode("123456".into()))
+            .unwrap();
+        assert_eq!(
+            wait_for_pairing(&rx, Duration::from_secs(1)),
+            PairingDecision::AcceptWithCode("123456".into())
         );
 
         let (tx, rx) = std::sync::mpsc::channel::<PairingDecision>();
