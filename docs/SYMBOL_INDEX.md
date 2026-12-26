@@ -40,7 +40,7 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs:637` | `shuttercast_core` | `tls` |
 | `crates/desktop/src/app.rs:8` | `shuttercast_codec` | `Codec` |
 | `crates/desktop/src/app.rs:9` | `shuttercast_core` | `control::CameraState` |
-| `crates/desktop/src/app.rs:10` | `shuttercast_core` | `discovery::Browser` |
+| `crates/desktop/src/app.rs:10` | `shuttercast_core` | `discovery::` |
 | `crates/desktop/src/app.rs:11` | `shuttercast_core` | `receiver::` |
 | `crates/desktop/src/app.rs:14` | `shuttercast_core` | `session::` |
 | `crates/desktop/src/config.rs:9` | `shuttercast_core` | `receiver::TrustStore` |
@@ -1133,7 +1133,7 @@ vcam-dal -> (no workspace deps)
 | `crates/vcam-dal/src/shm.rs:225` | mod | `tests` |
 | `crates/vcam-dal/src/shm.rs:229` | fn | `the_header_layout_is_stable` |
 
-### desktop (380 anchors)
+### desktop (382 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -1162,36 +1162,38 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/src/app.rs:222` | fn | `wait_for_pairing` |
 | `crates/desktop/src/app.rs:229` | fn | pub `codec_of` |
 | `crates/desktop/src/app.rs:238` | fn | pub `run` |
-| `crates/desktop/src/app.rs:510` | impl | `App` |
-| `crates/desktop/src/app.rs:511` | fn | `set` |
-| `crates/desktop/src/app.rs:520` | fn | `status` |
-| `crates/desktop/src/app.rs:525` | fn | `log` |
-| `crates/desktop/src/app.rs:547` | fn | `refresh_paired` |
-| `crates/desktop/src/app.rs:561` | fn | `refresh_devices` |
-| `crates/desktop/src/app.rs:641` | fn | `connect` |
-| `crates/desktop/src/app.rs:680` | fn | `establish_target` |
-| `crates/desktop/src/app.rs:723` | fn | `establish` |
-| `crates/desktop/src/app.rs:945` | fn | `teardown` |
-| `crates/desktop/src/app.rs:974` | fn | `decide` |
-| `crates/desktop/src/app.rs:981` | fn | `toggle_video` |
-| `crates/desktop/src/app.rs:991` | fn | `stats_tick` |
-| `crates/desktop/src/app.rs:1032` | fn | `vcam_format_changed` |
-| `crates/desktop/src/app.rs:1059` | fn | `settings_changed` |
-| `crates/desktop/src/app.rs:1119` | fn | `camera_changed` |
-| `crates/desktop/src/app.rs:1154` | fn | `apply_camera_state` |
-| `crates/desktop/src/app.rs:1199` | fn | `torch_changed` |
-| `crates/desktop/src/app.rs:1211` | fn | `mirror_changed` |
-| `crates/desktop/src/app.rs:1219` | fn | `rotate` |
-| `crates/desktop/src/app.rs:1226` | fn | `zoom_changed` |
-| `crates/desktop/src/app.rs:1239` | fn | `forget_requested` |
-| `crates/desktop/src/app.rs:1255` | fn | `forget_confirmed` |
-| `crates/desktop/src/app.rs:1264` | fn | `auto_connect_changed` |
-| `crates/desktop/src/app.rs:1271` | fn | `clear_wifi_devices` |
-| `crates/desktop/src/app.rs:1284` | fn | `auto_scan_changed` |
-| `crates/desktop/src/app.rs:1309` | fn | `copy_diagnostics` |
-| `crates/desktop/src/app.rs:1362` | mod | `tests` |
-| `crates/desktop/src/app.rs:1366` | fn | `redraw_notifications_coalesce_until_delivered` |
-| `crates/desktop/src/app.rs:1376` | fn | `pairing_wait_is_bounded_and_returns_decision` |
+| `crates/desktop/src/app.rs:514` | fn | `scan_wifi_once` |
+| `crates/desktop/src/app.rs:530` | impl | `App` |
+| `crates/desktop/src/app.rs:531` | fn | `set` |
+| `crates/desktop/src/app.rs:540` | fn | `status` |
+| `crates/desktop/src/app.rs:545` | fn | `log` |
+| `crates/desktop/src/app.rs:567` | fn | `refresh_paired` |
+| `crates/desktop/src/app.rs:581` | fn | `refresh_devices` |
+| `crates/desktop/src/app.rs:588` | fn | `refresh_devices_with` |
+| `crates/desktop/src/app.rs:693` | fn | `connect` |
+| `crates/desktop/src/app.rs:732` | fn | `establish_target` |
+| `crates/desktop/src/app.rs:775` | fn | `establish` |
+| `crates/desktop/src/app.rs:997` | fn | `teardown` |
+| `crates/desktop/src/app.rs:1026` | fn | `decide` |
+| `crates/desktop/src/app.rs:1033` | fn | `toggle_video` |
+| `crates/desktop/src/app.rs:1043` | fn | `stats_tick` |
+| `crates/desktop/src/app.rs:1084` | fn | `vcam_format_changed` |
+| `crates/desktop/src/app.rs:1111` | fn | `settings_changed` |
+| `crates/desktop/src/app.rs:1171` | fn | `camera_changed` |
+| `crates/desktop/src/app.rs:1206` | fn | `apply_camera_state` |
+| `crates/desktop/src/app.rs:1251` | fn | `torch_changed` |
+| `crates/desktop/src/app.rs:1263` | fn | `mirror_changed` |
+| `crates/desktop/src/app.rs:1271` | fn | `rotate` |
+| `crates/desktop/src/app.rs:1278` | fn | `zoom_changed` |
+| `crates/desktop/src/app.rs:1291` | fn | `forget_requested` |
+| `crates/desktop/src/app.rs:1307` | fn | `forget_confirmed` |
+| `crates/desktop/src/app.rs:1316` | fn | `auto_connect_changed` |
+| `crates/desktop/src/app.rs:1323` | fn | `clear_wifi_devices` |
+| `crates/desktop/src/app.rs:1336` | fn | `auto_scan_changed` |
+| `crates/desktop/src/app.rs:1361` | fn | `copy_diagnostics` |
+| `crates/desktop/src/app.rs:1414` | mod | `tests` |
+| `crates/desktop/src/app.rs:1418` | fn | `redraw_notifications_coalesce_until_delivered` |
+| `crates/desktop/src/app.rs:1428` | fn | `pairing_wait_is_bounded_and_returns_decision` |
 | `crates/desktop/src/config.rs:12` | const | pub `BITRATES` |
 | `crates/desktop/src/config.rs:14` | fn | `default_vcam_format` |
 | `crates/desktop/src/config.rs:18` | fn | `default_playout_fps_cap` |
@@ -1518,7 +1520,7 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/ui/app.slint:181` | callback | `settings` |
 | `crates/desktop/ui/app.slint:182` | callback | `settings` |
 
-### android (452 anchors)
+### android (453 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -1935,45 +1937,46 @@ vcam-dal -> (no workspace deps)
 | `crates/android/ui/app.slint:30` | component | `SmallPill` |
 | `crates/android/ui/app.slint:31` | in | `property` |
 | `crates/android/ui/app.slint:32` | callback | `clicked` |
-| `crates/android/ui/app.slint:52` | component | `Choice` |
+| `crates/android/ui/app.slint:52` | component | `Dropdown` |
 | `crates/android/ui/app.slint:53` | in | `property` |
 | `crates/android/ui/app.slint:54` | in-out | `property` |
-| `crates/android/ui/app.slint:55` | callback | `changed` |
-| `crates/android/ui/app.slint:85` | component | `ToggleSwitch` |
-| `crates/android/ui/app.slint:86` | in-out | `property` |
-| `crates/android/ui/app.slint:87` | callback | `toggled` |
-| `crates/android/ui/app.slint:108` | component | `FieldLabel` |
-| `crates/android/ui/app.slint:113` | export component | `AppWindow` |
+| `crates/android/ui/app.slint:55` | in-out | `property` |
+| `crates/android/ui/app.slint:56` | callback | `changed` |
+| `crates/android/ui/app.slint:118` | component | `ToggleSwitch` |
 | `crates/android/ui/app.slint:119` | in-out | `property` |
-| `crates/android/ui/app.slint:120` | in-out | `property` |
-| `crates/android/ui/app.slint:121` | in-out | `property` |
-| `crates/android/ui/app.slint:122` | in-out | `property` |
-| `crates/android/ui/app.slint:123` | in-out | `property` |
-| `crates/android/ui/app.slint:124` | in-out | `property` |
-| `crates/android/ui/app.slint:125` | in-out | `property` |
-| `crates/android/ui/app.slint:126` | in-out | `property` |
-| `crates/android/ui/app.slint:127` | in-out | `property` |
-| `crates/android/ui/app.slint:128` | in-out | `property` |
-| `crates/android/ui/app.slint:129` | in-out | `property` |
-| `crates/android/ui/app.slint:130` | in-out | `property` |
-| `crates/android/ui/app.slint:131` | in-out | `property` |
-| `crates/android/ui/app.slint:132` | in-out | `property` |
-| `crates/android/ui/app.slint:133` | in-out | `property` |
-| `crates/android/ui/app.slint:134` | in-out | `property` |
-| `crates/android/ui/app.slint:135` | in-out | `property` |
-| `crates/android/ui/app.slint:136` | in-out | `property` |
-| `crates/android/ui/app.slint:137` | in-out | `property` |
-| `crates/android/ui/app.slint:139` | callback | `toggle` |
-| `crates/android/ui/app.slint:140` | callback | `settings` |
-| `crates/android/ui/app.slint:141` | callback | `torch` |
-| `crates/android/ui/app.slint:142` | callback | `forget` |
-| `crates/android/ui/app.slint:143` | callback | `prompt` |
-| `crates/android/ui/app.slint:144` | callback | `prompt` |
-| `crates/android/ui/app.slint:145` | callback | `code` |
-| `crates/android/ui/app.slint:146` | callback | `settings` |
-| `crates/android/ui/app.slint:147` | callback | `settings` |
-| `crates/android/ui/app.slint:148` | callback | `max` |
-| `crates/android/ui/app.slint:149` | callback | `advertise` |
+| `crates/android/ui/app.slint:120` | callback | `toggled` |
+| `crates/android/ui/app.slint:141` | component | `FieldLabel` |
+| `crates/android/ui/app.slint:146` | export component | `AppWindow` |
+| `crates/android/ui/app.slint:152` | in-out | `property` |
+| `crates/android/ui/app.slint:153` | in-out | `property` |
+| `crates/android/ui/app.slint:154` | in-out | `property` |
+| `crates/android/ui/app.slint:155` | in-out | `property` |
+| `crates/android/ui/app.slint:156` | in-out | `property` |
+| `crates/android/ui/app.slint:157` | in-out | `property` |
+| `crates/android/ui/app.slint:158` | in-out | `property` |
+| `crates/android/ui/app.slint:159` | in-out | `property` |
+| `crates/android/ui/app.slint:160` | in-out | `property` |
+| `crates/android/ui/app.slint:161` | in-out | `property` |
+| `crates/android/ui/app.slint:162` | in-out | `property` |
+| `crates/android/ui/app.slint:163` | in-out | `property` |
+| `crates/android/ui/app.slint:164` | in-out | `property` |
+| `crates/android/ui/app.slint:165` | in-out | `property` |
+| `crates/android/ui/app.slint:166` | in-out | `property` |
+| `crates/android/ui/app.slint:167` | in-out | `property` |
+| `crates/android/ui/app.slint:168` | in-out | `property` |
+| `crates/android/ui/app.slint:169` | in-out | `property` |
+| `crates/android/ui/app.slint:170` | in-out | `property` |
+| `crates/android/ui/app.slint:172` | callback | `toggle` |
+| `crates/android/ui/app.slint:173` | callback | `settings` |
+| `crates/android/ui/app.slint:174` | callback | `torch` |
+| `crates/android/ui/app.slint:175` | callback | `forget` |
+| `crates/android/ui/app.slint:176` | callback | `prompt` |
+| `crates/android/ui/app.slint:177` | callback | `prompt` |
+| `crates/android/ui/app.slint:178` | callback | `code` |
+| `crates/android/ui/app.slint:179` | callback | `settings` |
+| `crates/android/ui/app.slint:180` | callback | `settings` |
+| `crates/android/ui/app.slint:181` | callback | `max` |
+| `crates/android/ui/app.slint:182` | callback | `advertise` |
 
 ### synth (54 anchors)
 
@@ -2064,7 +2067,7 @@ vcam-dal -> (no workspace deps)
 | `crates/android/src/bridge.rs` | 484 |
 | `crates/android/src/lib.rs` | 149 |
 | `crates/android/src/phone.rs` | 1163 |
-| `crates/android/ui/app.slint` | 551 |
+| `crates/android/ui/app.slint` | 586 |
 | `crates/codec/Cargo.toml` | 13 |
 | `crates/codec/src/converter.rs` | 883 |
 | `crates/codec/src/decoder.rs` | 535 |
@@ -2086,7 +2089,7 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs` | 1759 |
 | `crates/desktop/Cargo.toml` | 32 |
 | `crates/desktop/build.rs` | 3 |
-| `crates/desktop/src/app.rs` | 1407 |
+| `crates/desktop/src/app.rs` | 1459 |
 | `crates/desktop/src/config.rs` | 467 |
 | `crates/desktop/src/gpu_preview.rs` | 521 |
 | `crates/desktop/src/main.rs` | 464 |
@@ -2109,7 +2112,7 @@ vcam-dal -> (no workspace deps)
 | `docs/GAP_LEDGER.md` | 112 |
 | `docs/PROTOCOL.md` | 340 |
 | `docs/ROADMAP.md` | 81 |
-| `docs/SYMBOL_INDEX.md` | 2120 |
+| `docs/SYMBOL_INDEX.md` | 2122 |
 | `docs/UNDERSTANDING_ALGORITHM.md` | 88 |
 | `docs/V2_PLAN.md` | 53 |
 | `rust-toolchain.toml` | 3 |

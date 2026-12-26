@@ -49,35 +49,68 @@ component SmallPill inherits Rectangle {
     }
 }
 
-component Choice inherits Rectangle {
+component Dropdown inherits Rectangle {
     in property <[string]> model;
     in-out property <int> current-index: 0;
-    callback changed();
-    height: 44px;
-    border-radius: 10px;
-    background: touch.has-hover ? #262c3a : #1d2230;
-    touch := TouchArea {
-        clicked => {
-            root.current-index = Math.mod(root.current-index + 1, Math.max(1, root.model.length));
-            root.changed();
+    in-out property <bool> open: false;
+    callback changed(int);
+    height: root.open ? 44px + root.model.length * 40px : 44px;
+    Rectangle {
+        width: parent.width;
+        height: 44px;
+        border-radius: 10px;
+        background: touch.has-hover ? #262c3a : #1d2230;
+        touch := TouchArea {
+            clicked => {
+                root.open = !root.open;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            Text {
+                text: root.model[root.current-index];
+                color: #e6e9ef;
+                font-size: 15px;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.open ? "^" : "v";
+                color: #8b93a7;
+                font-size: 16px;
+                vertical-alignment: center;
+            }
         }
     }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        Text {
-            text: root.model[root.current-index];
-            color: #e6e9ef;
-            font-size: 15px;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        Text {
-            text: "›";
-            color: #8b93a7;
-            font-size: 20px;
-            vertical-alignment: center;
+    if root.open: Rectangle {
+        y: 46px;
+        width: parent.width;
+        height: root.model.length * 40px;
+        border-radius: 10px;
+        background: #1d2230;
+        border-width: 1px;
+        border-color: #2a3142;
+        VerticalLayout {
+            for item[i] in root.model: Rectangle {
+                height: 40px;
+                background: i == root.current-index ? #2a3245 : (item-touch.has-hover ? #262c3a : transparent);
+                item-touch := TouchArea {
+                    clicked => {
+                        root.current-index = i;
+                        root.open = false;
+                        root.changed(i);
+                    }
+                }
+                Text {
+                    x: 14px;
+                    text: item;
+                    color: #e6e9ef;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
 }
@@ -354,7 +387,8 @@ export component AppWindow inherits Window {
                 FieldLabel {
                     text: "Camera";
                 }
-                Choice {
+                Dropdown {
+                    width: 100%;
                     model: root.camera-names;
                     current-index <=> root.selected-camera;
                     changed => {
@@ -423,7 +457,7 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: min(parent.width - 48px, 340px);
-            height: 380px;
+            height: 520px;
             border-radius: 16px;
             background: #171b24;
             border-width: 1px;
@@ -440,11 +474,12 @@ export component AppWindow inherits Window {
                 FieldLabel {
                     text: "Max connections";
                 }
-                Choice {
+                Dropdown {
+                    width: 100%;
                     model: ["1 computer", "2 computers", "4 computers", "8 computers"];
                     current-index <=> root.max-connections-index;
-                    changed => {
-                        root.max-connections-changed(root.max-connections-index);
+                    changed(index) => {
+                        root.max-connections-changed(index);
                     }
                 }
                 HorizontalLayout {

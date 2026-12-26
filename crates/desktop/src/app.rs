@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use shuttercast_codec::Codec;
 use shuttercast_core::control::CameraState;
-use shuttercast_core::discovery::Browser;
+use shuttercast_core::discovery::{Browser, DiscoveredDevice};
 use shuttercast_core::receiver::{
     ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent, ReceiverStats,
 };
@@ -376,7 +376,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         move || {
             let app = app.clone();
             let handle = app.handle.clone();
-            handle.spawn(async move { app.refresh_devices().await });
+            handle.spawn(async move { app.refresh_devices_with(true).await });
         }
     });
     ui.on_camera_changed({
@@ -452,6 +452,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         let app = app.clone();
         async move {
             let mut idle_ticks = 0u32;
+            let mut first_scan = true;
             loop {
                 let active =
                     app.session.lock().unwrap().is_some() || app.connecting.load(Ordering::Relaxed);
@@ -461,7 +462,8 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
-                app.refresh_devices().await;
+                app.refresh_devices_with(first_scan).await;
+                first_scan = false;
                 idle_ticks = idle_ticks.saturating_add(1);
                 let delay = if idle_ticks > 4 {
                     Duration::from_secs(10)
@@ -505,6 +507,24 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     app.teardown();
     runtime.shutdown_timeout(Duration::from_secs(1));
     Ok(())
+}
+
+/// Short one-shot mDNS discovery for Refresh/startup when continuous auto-scan
+/// is disabled. Collects resolved services for up to 1.5 s and stops the daemon.
+fn scan_wifi_once() -> Vec<DiscoveredDevice> {
+    let Ok(mut browser) = Browser::start() else {
+        return Vec::new();
+    };
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let mut found = HashMap::new();
+    while Instant::now() < deadline {
+        for device in browser.poll() {
+            found.insert(device.id.clone(), device);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    browser.stop();
+    found.into_values().collect()
 }
 
 impl App {
@@ -559,6 +579,13 @@ impl App {
     }
 
     async fn refresh_devices(self: &Arc<Self>) {
+        self.refresh_devices_with(false).await;
+    }
+
+    /// `scan_once` performs a single short mDNS browse even when continuous
+    /// auto-scan is disabled (startup / Refresh), so Wi-Fi phones also appear
+    /// without turning on background scanning.
+    async fn refresh_devices_with(self: &Arc<Self>, scan_once: bool) {
         if self.session.lock().unwrap().is_some() || self.connecting.load(Ordering::Relaxed) {
             return;
         }
@@ -569,6 +596,10 @@ impl App {
                 .as_mut()
                 .map(Browser::poll)
                 .unwrap_or_default()
+        } else if scan_once {
+            tokio::task::spawn_blocking(scan_wifi_once)
+                .await
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -576,7 +607,7 @@ impl App {
             .await
             .unwrap_or_default();
         // Auto-scan may have been switched off while adb was listing devices.
-        let wifi = if self.auto_scan.load(Ordering::Relaxed) {
+        let wifi = if self.auto_scan.load(Ordering::Relaxed) || scan_once {
             wifi
         } else {
             Vec::new()
@@ -609,11 +640,32 @@ impl App {
             address: device.address.into(),
             kind: "usb".into(),
         }));
+        // When continuous auto-scan is off, keep Wi-Fi results found by the
+        // startup/manual one-shot scan instead of clearing them on the next
+        // routine USB-only refresh.
+        if !self.auto_scan.load(Ordering::Relaxed) && !scan_once {
+            let existing: Vec<DeviceItem> = self
+                .devices
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|device| device.kind == "wifi")
+                .cloned()
+                .collect();
+            items.splice(0..0, existing);
+        }
         {
             let mut current = self.devices.lock().unwrap();
             if *current == items {
                 return;
             }
+            tracing::debug!(
+                devices = ?items
+                    .iter()
+                    .map(|item| (item.name.to_string(), item.address.to_string(), item.kind.to_string()))
+                    .collect::<Vec<_>>(),
+                "phone list updated"
+            );
             *current = items.clone();
         }
         self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
