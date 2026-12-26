@@ -52,9 +52,9 @@ component SmallPill inherits Rectangle {
 component Dropdown inherits Rectangle {
     in property <[string]> model;
     in-out property <int> current-index: 0;
-    in-out property <bool> open: false;
     callback changed(int);
-    height: root.open ? 44px + root.model.length * 40px : 44px;
+    property <bool> popup-open: popup.is-open;
+    height: 44px;
     Rectangle {
         width: parent.width;
         height: 44px;
@@ -62,7 +62,7 @@ component Dropdown inherits Rectangle {
         background: touch.has-hover ? #262c3a : #1d2230;
         touch := TouchArea {
             clicked => {
-                root.open = !root.open;
+                popup.show();
             }
         }
         HorizontalLayout {
@@ -77,38 +77,44 @@ component Dropdown inherits Rectangle {
                 horizontal-stretch: 1;
             }
             Text {
-                text: root.open ? "^" : "v";
+                text: root.popup-open ? "^" : "v";
                 color: #8b93a7;
                 font-size: 16px;
                 vertical-alignment: center;
             }
         }
     }
-    if root.open: Rectangle {
-        y: 46px;
-        width: parent.width;
-        height: root.model.length * 40px;
-        border-radius: 10px;
-        background: #1d2230;
-        border-width: 1px;
-        border-color: #2a3142;
-        VerticalLayout {
-            for item[i] in root.model: Rectangle {
-                height: 40px;
-                background: i == root.current-index ? #2a3245 : (item-touch.has-hover ? #262c3a : transparent);
-                item-touch := TouchArea {
-                    clicked => {
-                        root.current-index = i;
-                        root.open = false;
-                        root.changed(i);
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.model.length * 40px + 16px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: #1d2230;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #2a3142;
+            VerticalLayout {
+                padding: 8px;
+                for item[i] in root.model: Rectangle {
+                    height: 40px;
+                    border-radius: 6px;
+                    background: i == root.current-index ? #2a3245 : (item-touch.has-hover ? #262c3a : transparent);
+                    item-touch := TouchArea {
+                        clicked => {
+                            root.current-index = i;
+                            popup.close();
+                            root.changed(i);
+                        }
                     }
-                }
-                Text {
-                    x: 14px;
-                    text: item;
-                    color: #e6e9ef;
-                    font-size: 14px;
-                    vertical-alignment: center;
+                    Text {
+                        x: 14px;
+                        text: item;
+                        color: #e6e9ef;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -170,7 +176,7 @@ export component AppWindow inherits Window {
     in-out property <bool> advertise: true;
 
     callback toggle-requested();
-    callback settings-changed();
+    callback camera-changed(int);
     callback torch-changed(bool);
     callback forget-requested(string);
     callback prompt-accepted();
@@ -391,8 +397,8 @@ export component AppWindow inherits Window {
                     width: 100%;
                     model: root.camera-names;
                     current-index <=> root.selected-camera;
-                    changed => {
-                        root.settings-changed();
+                    changed(index) => {
+                        root.camera-changed(index);
                     }
                 }
                 if root.streaming: Pill {
@@ -457,7 +463,7 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: min(parent.width - 48px, 340px);
-            height: 520px;
+            height: 400px;
             border-radius: 16px;
             background: #171b24;
             border-width: 1px;

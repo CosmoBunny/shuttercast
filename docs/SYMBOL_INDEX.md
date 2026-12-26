@@ -1520,7 +1520,7 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/ui/app.slint:181` | callback | `settings` |
 | `crates/desktop/ui/app.slint:182` | callback | `settings` |
 
-### android (453 anchors)
+### android (452 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -1917,18 +1917,18 @@ vcam-dal -> (no workspace deps)
 | `crates/android/src/phone.rs:939` | fn | `spawn_live_stats` |
 | `crates/android/src/phone.rs:968` | fn | `stream_parameters` |
 | `crates/android/src/phone.rs:982` | fn | `restart_camera` |
-| `crates/android/src/phone.rs:994` | fn | `settings_changed` |
-| `crates/android/src/phone.rs:1021` | fn | `shutdown` |
-| `crates/android/src/phone.rs:1044` | fn | `hex` |
-| `crates/android/src/phone.rs:1049` | mod | `tests` |
-| `crates/android/src/phone.rs:1052` | fn | `temp_dir` |
-| `crates/android/src/phone.rs:1061` | fn | `computers_are_remembered_with_their_names` |
-| `crates/android/src/phone.rs:1088` | fn | `old_lists_without_names_still_load` |
-| `crates/android/src/phone.rs:1100` | fn | `strange_ids_are_never_stored` |
-| `crates/android/src/phone.rs:1111` | fn | `names_are_bounded_and_cleaned` |
-| `crates/android/src/phone.rs:1118` | fn | `prompts_are_answered_in_order` |
-| `crates/android/src/phone.rs:1133` | fn | `an_unanswered_prompt_is_denied` |
-| `crates/android/src/phone.rs:1145` | fn | `a_connection_task_can_wait_for_the_answer` |
+| `crates/android/src/phone.rs:994` | fn | `camera_changed` |
+| `crates/android/src/phone.rs:1016` | fn | `shutdown` |
+| `crates/android/src/phone.rs:1039` | fn | `hex` |
+| `crates/android/src/phone.rs:1044` | mod | `tests` |
+| `crates/android/src/phone.rs:1047` | fn | `temp_dir` |
+| `crates/android/src/phone.rs:1056` | fn | `computers_are_remembered_with_their_names` |
+| `crates/android/src/phone.rs:1083` | fn | `old_lists_without_names_still_load` |
+| `crates/android/src/phone.rs:1095` | fn | `strange_ids_are_never_stored` |
+| `crates/android/src/phone.rs:1106` | fn | `names_are_bounded_and_cleaned` |
+| `crates/android/src/phone.rs:1113` | fn | `prompts_are_answered_in_order` |
+| `crates/android/src/phone.rs:1128` | fn | `an_unanswered_prompt_is_denied` |
+| `crates/android/src/phone.rs:1140` | fn | `a_connection_task_can_wait_for_the_answer` |
 | `crates/android/ui/app.slint:6` | component | `Pill` |
 | `crates/android/ui/app.slint:7` | in | `property` |
 | `crates/android/ui/app.slint:8` | in | `property` |
@@ -1940,19 +1940,12 @@ vcam-dal -> (no workspace deps)
 | `crates/android/ui/app.slint:52` | component | `Dropdown` |
 | `crates/android/ui/app.slint:53` | in | `property` |
 | `crates/android/ui/app.slint:54` | in-out | `property` |
-| `crates/android/ui/app.slint:55` | in-out | `property` |
-| `crates/android/ui/app.slint:56` | callback | `changed` |
-| `crates/android/ui/app.slint:118` | component | `ToggleSwitch` |
-| `crates/android/ui/app.slint:119` | in-out | `property` |
-| `crates/android/ui/app.slint:120` | callback | `toggled` |
-| `crates/android/ui/app.slint:141` | component | `FieldLabel` |
-| `crates/android/ui/app.slint:146` | export component | `AppWindow` |
-| `crates/android/ui/app.slint:152` | in-out | `property` |
-| `crates/android/ui/app.slint:153` | in-out | `property` |
-| `crates/android/ui/app.slint:154` | in-out | `property` |
-| `crates/android/ui/app.slint:155` | in-out | `property` |
-| `crates/android/ui/app.slint:156` | in-out | `property` |
-| `crates/android/ui/app.slint:157` | in-out | `property` |
+| `crates/android/ui/app.slint:55` | callback | `changed` |
+| `crates/android/ui/app.slint:124` | component | `ToggleSwitch` |
+| `crates/android/ui/app.slint:125` | in-out | `property` |
+| `crates/android/ui/app.slint:126` | callback | `toggled` |
+| `crates/android/ui/app.slint:147` | component | `FieldLabel` |
+| `crates/android/ui/app.slint:152` | export component | `AppWindow` |
 | `crates/android/ui/app.slint:158` | in-out | `property` |
 | `crates/android/ui/app.slint:159` | in-out | `property` |
 | `crates/android/ui/app.slint:160` | in-out | `property` |
@@ -1966,17 +1959,23 @@ vcam-dal -> (no workspace deps)
 | `crates/android/ui/app.slint:168` | in-out | `property` |
 | `crates/android/ui/app.slint:169` | in-out | `property` |
 | `crates/android/ui/app.slint:170` | in-out | `property` |
-| `crates/android/ui/app.slint:172` | callback | `toggle` |
-| `crates/android/ui/app.slint:173` | callback | `settings` |
-| `crates/android/ui/app.slint:174` | callback | `torch` |
-| `crates/android/ui/app.slint:175` | callback | `forget` |
-| `crates/android/ui/app.slint:176` | callback | `prompt` |
-| `crates/android/ui/app.slint:177` | callback | `prompt` |
-| `crates/android/ui/app.slint:178` | callback | `code` |
-| `crates/android/ui/app.slint:179` | callback | `settings` |
-| `crates/android/ui/app.slint:180` | callback | `settings` |
-| `crates/android/ui/app.slint:181` | callback | `max` |
-| `crates/android/ui/app.slint:182` | callback | `advertise` |
+| `crates/android/ui/app.slint:171` | in-out | `property` |
+| `crates/android/ui/app.slint:172` | in-out | `property` |
+| `crates/android/ui/app.slint:173` | in-out | `property` |
+| `crates/android/ui/app.slint:174` | in-out | `property` |
+| `crates/android/ui/app.slint:175` | in-out | `property` |
+| `crates/android/ui/app.slint:176` | in-out | `property` |
+| `crates/android/ui/app.slint:178` | callback | `toggle` |
+| `crates/android/ui/app.slint:179` | callback | `camera` |
+| `crates/android/ui/app.slint:180` | callback | `torch` |
+| `crates/android/ui/app.slint:181` | callback | `forget` |
+| `crates/android/ui/app.slint:182` | callback | `prompt` |
+| `crates/android/ui/app.slint:183` | callback | `prompt` |
+| `crates/android/ui/app.slint:184` | callback | `code` |
+| `crates/android/ui/app.slint:185` | callback | `settings` |
+| `crates/android/ui/app.slint:186` | callback | `settings` |
+| `crates/android/ui/app.slint:187` | callback | `max` |
+| `crates/android/ui/app.slint:188` | callback | `advertise` |
 
 ### synth (54 anchors)
 
@@ -2066,8 +2065,8 @@ vcam-dal -> (no workspace deps)
 | `crates/android/build.rs` | 3 |
 | `crates/android/src/bridge.rs` | 484 |
 | `crates/android/src/lib.rs` | 149 |
-| `crates/android/src/phone.rs` | 1163 |
-| `crates/android/ui/app.slint` | 586 |
+| `crates/android/src/phone.rs` | 1158 |
+| `crates/android/ui/app.slint` | 592 |
 | `crates/codec/Cargo.toml` | 13 |
 | `crates/codec/src/converter.rs` | 883 |
 | `crates/codec/src/decoder.rs` | 535 |
@@ -2112,7 +2111,7 @@ vcam-dal -> (no workspace deps)
 | `docs/GAP_LEDGER.md` | 112 |
 | `docs/PROTOCOL.md` | 340 |
 | `docs/ROADMAP.md` | 81 |
-| `docs/SYMBOL_INDEX.md` | 2122 |
+| `docs/SYMBOL_INDEX.md` | 2125 |
 | `docs/UNDERSTANDING_ALGORITHM.md` | 88 |
 | `docs/V2_PLAN.md` | 53 |
 | `rust-toolchain.toml` | 3 |

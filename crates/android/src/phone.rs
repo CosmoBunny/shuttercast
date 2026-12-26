@@ -491,9 +491,9 @@ pub fn run_ui() {
             }
         }
     });
-    ui.on_settings_changed(move || {
+    ui.on_camera_changed(move |index| {
         if let Some(phone) = PHONE.get() {
-            phone.settings_changed();
+            phone.camera_changed(index);
         }
     });
     ui.on_torch_changed(move |on| {
@@ -988,16 +988,11 @@ impl Phone {
         }
     }
 
-    /// G43: drop `ui.lock()` before `Weak::upgrade`, read the selection without
-    /// holding locks across JNI, and dispatch the camera restart onto the Tokio
-    /// runtime instead of calling `Commands` synchronously on the UI thread.
-    fn settings_changed(self: &Arc<Self>) {
-        let weak = { self.ui.lock().unwrap().clone() };
-        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
-            return;
-        };
-        let selected = ui.get_selected_camera().max(0) as usize;
-        drop(ui);
+    /// G43: receive the selected index directly from the dropdown callback and
+    /// dispatch the camera restart onto the Tokio runtime instead of calling
+    /// `Commands` synchronously on the UI thread.
+    fn camera_changed(self: &Arc<Self>, index: i32) {
+        let selected = index.max(0) as usize;
         let handle = self.runtime.handle().clone();
         let phone = Arc::clone(self);
         handle.spawn(async move {
