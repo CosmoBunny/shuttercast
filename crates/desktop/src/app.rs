@@ -624,7 +624,14 @@ impl App {
             && !self.auto_connect_tried.swap(true, Ordering::Relaxed)
         {
             let last = self.last_address.lock().unwrap().clone();
-            if !last.is_empty() && identities.contains(&last) {
+            let already_paired = self
+                .config
+                .lock()
+                .unwrap()
+                .paired_targets
+                .iter()
+                .any(|target| target == &last);
+            if !last.is_empty() && already_paired && identities.contains(&last) {
                 self.connect(last);
             }
         }
@@ -878,10 +885,17 @@ impl App {
 
         {
             let mut last = self.last_address.lock().unwrap();
-            if *last != identity {
+            let identity_changed = *last != identity;
+            if identity_changed {
                 *last = identity.clone();
-                let mut config = self.config.lock().unwrap();
+            }
+            let mut config = self.config.lock().unwrap();
+            let newly_paired = !config.paired_targets.iter().any(|t| t == &identity);
+            if identity_changed || newly_paired {
                 config.last_address = last.clone();
+                if newly_paired {
+                    config.paired_targets.push(identity.clone());
+                }
                 let _ = self.store.save(&config);
             }
         }

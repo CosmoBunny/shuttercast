@@ -42,6 +42,11 @@ pub struct Config {
     #[serde(default)]
     pub auto_scan: bool,
     pub last_address: String,
+    /// Targets ("usb:<serial>" or "HOST:PORT") that have completed pairing at
+    /// least once. Auto-connect only reconnects these, so opening the app never
+    /// pops a pairing dialog for an unpaired device without user action.
+    #[serde(default)]
+    pub paired_targets: Vec<String>,
 }
 
 impl Default for Config {
@@ -62,6 +67,7 @@ impl Default for Config {
             auto_connect: true,
             auto_scan: false,
             last_address: String::new(),
+            paired_targets: Vec::new(),
         }
     }
 }

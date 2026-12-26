@@ -211,9 +211,9 @@ Index maintenance: `python3 scripts/code_index.py` / `--check` / `--gap-report`.
 **Edges.** Out: `core::{sender, session}`, `jni`, `slint`, `tokio`; JNI to Kotlin `Commands.kt`. In: Kotlin `Native.kt` -> Rust JNI symbols.
 
 **Flow traces.**
-1. *Startup*: `onCreate (android/app/src/main/java/app/shuttercast/MainActivity.kt:31)` -> `Native.setCameraInfo(cameraInfo())` (stages cameras in `INITIAL_CAMERAS`) -> `Native.start(...)` -> `android_main (crates/android/src/lib.rs:140)` sets JVM + cached `Commands` class -> `start (crates/android/src/phone.rs:309)` -> `serve_locked:330` (`SenderConfig`, `ApprovalPolicy::Auto`, v2 `Sender::start` binds control :4747) -> `events:396` spawned.
+1. *Startup*: `onCreate (android/app/src/main/java/app/shuttercast/MainActivity.kt:31)` -> `Native.setCameraInfo(cameraInfo())` (stages cameras in `INITIAL_CAMERAS`) -> `Native.start(...)` -> `android_main (crates/android/src/lib.rs:140)` sets JVM + cached `Commands` class -> `start (crates/android/src/phone.rs:313)` -> `serve_locked:330` (`SenderConfig`, `ApprovalPolicy::Auto`, v2 `Sender::start` binds control :4747) -> `events:396` spawned.
 2. *Events -> JNI -> Kotlin*: `events:396` on `SenderEvent::StreamStarted` -> `start_camera (crates/android/src/bridge.rs:102)` uses cached `Global<JClass>` (fixes `FindClass` from Tokio thread, HIL-08) -> `startCamera (android/app/src/main/java/app/shuttercast/Commands.kt:24)` checks CAMERA grant -> `onStartCommand (android/app/src/main/java/app/shuttercast/CameraService.kt:93)` -> `chooseStreamingConfig` -> `createInputSurface()` + capture session (normal or constrained HFR burst).
-3. *Encoded frames -> Rust*: `onOutputBufferAvailable (android/app/src/main/java/app/shuttercast/CameraService.kt:231)` -> `BUFFER_FLAG_CODEC_CONFIG` / csd-0 -> `Native.setCodecConfig`; else `Native.pushVideo(direct ByteBuffer, ...)` -> `push_video (crates/android/src/bridge.rs:351)` -> `direct_bytes:403` (zero copy) -> `push_video (crates/android/src/phone.rs:421)` -> `Sender::push_video (crates/core/src/sender.rs:445)` with clock::monotonic_us() capture timestamp.
+3. *Encoded frames -> Rust*: `onOutputBufferAvailable (android/app/src/main/java/app/shuttercast/CameraService.kt:231)` -> `BUFFER_FLAG_CODEC_CONFIG` / csd-0 -> `Native.setCodecConfig`; else `Native.pushVideo(direct ByteBuffer, ...)` -> `push_video (crates/android/src/bridge.rs:351)` -> `direct_bytes:403` (zero copy) -> `push_video (crates/android/src/phone.rs:426)` -> `Sender::push_video (crates/core/src/sender.rs:445)` with clock::monotonic_us() capture timestamp.
 
 **Invariants & gotchas.**
 - `Context.filesDir`: `identity.pem` + `identity.key` (persistent self-signed cert, pairing code 6 digits), `clients.txt` (approved `client_id`s); `allowBackup=false`.
@@ -226,9 +226,9 @@ Index maintenance: `python3 scripts/code_index.py` / `--check` / `--gap-report`.
 **Routes.**
 | Task | Ordered minimal anchors |
 | --- | --- |
-| Debug Android JNI / camera stream | `android/app/src/main/java/app/shuttercast/MainActivity.kt:31` -> `crates/android/src/lib.rs:140` -> `crates/android/src/bridge.rs:44,70,102,351,403` -> `crates/android/src/phone.rs:309,212,330,396` -> `android/app/src/main/java/app/shuttercast/Commands.kt:24` -> `android/app/src/main/java/app/shuttercast/CameraService.kt:93,231` |
+| Debug Android JNI / camera stream | `android/app/src/main/java/app/shuttercast/MainActivity.kt:31` -> `crates/android/src/lib.rs:140` -> `crates/android/src/bridge.rs:44,70,102,351,403` -> `crates/android/src/phone.rs:313,212,330,396` -> `android/app/src/main/java/app/shuttercast/Commands.kt:24` -> `android/app/src/main/java/app/shuttercast/CameraService.kt:93,231` |
 | Change fps / resolution / encoder | `android/app/src/main/java/app/shuttercast/CameraService.kt` `chooseStreamingConfig`, `frameRateRange`, `onOutputBufferAvailable:231` |
-| Change config / persistence | `crates/android/src/phone.rs:309,154,330` -> `crates/android/src/bridge.rs:70,102` -> `android/app/src/main/java/app/shuttercast/MainActivity.kt:31` |
+| Change config / persistence | `crates/android/src/phone.rs:313,154,330` -> `crates/android/src/bridge.rs:70,102` -> `android/app/src/main/java/app/shuttercast/MainActivity.kt:31` |
 
 ### Card: codec (`crates/codec`)
 

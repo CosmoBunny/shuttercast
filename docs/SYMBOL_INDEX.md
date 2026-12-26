@@ -1168,75 +1168,75 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/src/app.rs:525` | fn | `log` |
 | `crates/desktop/src/app.rs:547` | fn | `refresh_paired` |
 | `crates/desktop/src/app.rs:561` | fn | `refresh_devices` |
-| `crates/desktop/src/app.rs:634` | fn | `connect` |
-| `crates/desktop/src/app.rs:673` | fn | `establish_target` |
-| `crates/desktop/src/app.rs:716` | fn | `establish` |
-| `crates/desktop/src/app.rs:931` | fn | `teardown` |
-| `crates/desktop/src/app.rs:960` | fn | `decide` |
-| `crates/desktop/src/app.rs:967` | fn | `toggle_video` |
-| `crates/desktop/src/app.rs:977` | fn | `stats_tick` |
-| `crates/desktop/src/app.rs:1018` | fn | `vcam_format_changed` |
-| `crates/desktop/src/app.rs:1045` | fn | `settings_changed` |
-| `crates/desktop/src/app.rs:1105` | fn | `camera_changed` |
-| `crates/desktop/src/app.rs:1140` | fn | `apply_camera_state` |
-| `crates/desktop/src/app.rs:1185` | fn | `torch_changed` |
-| `crates/desktop/src/app.rs:1197` | fn | `mirror_changed` |
-| `crates/desktop/src/app.rs:1205` | fn | `rotate` |
-| `crates/desktop/src/app.rs:1212` | fn | `zoom_changed` |
-| `crates/desktop/src/app.rs:1225` | fn | `forget_requested` |
-| `crates/desktop/src/app.rs:1241` | fn | `forget_confirmed` |
-| `crates/desktop/src/app.rs:1250` | fn | `auto_connect_changed` |
-| `crates/desktop/src/app.rs:1257` | fn | `clear_wifi_devices` |
-| `crates/desktop/src/app.rs:1270` | fn | `auto_scan_changed` |
-| `crates/desktop/src/app.rs:1295` | fn | `copy_diagnostics` |
-| `crates/desktop/src/app.rs:1348` | mod | `tests` |
-| `crates/desktop/src/app.rs:1352` | fn | `redraw_notifications_coalesce_until_delivered` |
-| `crates/desktop/src/app.rs:1362` | fn | `pairing_wait_is_bounded_and_returns_decision` |
+| `crates/desktop/src/app.rs:641` | fn | `connect` |
+| `crates/desktop/src/app.rs:680` | fn | `establish_target` |
+| `crates/desktop/src/app.rs:723` | fn | `establish` |
+| `crates/desktop/src/app.rs:945` | fn | `teardown` |
+| `crates/desktop/src/app.rs:974` | fn | `decide` |
+| `crates/desktop/src/app.rs:981` | fn | `toggle_video` |
+| `crates/desktop/src/app.rs:991` | fn | `stats_tick` |
+| `crates/desktop/src/app.rs:1032` | fn | `vcam_format_changed` |
+| `crates/desktop/src/app.rs:1059` | fn | `settings_changed` |
+| `crates/desktop/src/app.rs:1119` | fn | `camera_changed` |
+| `crates/desktop/src/app.rs:1154` | fn | `apply_camera_state` |
+| `crates/desktop/src/app.rs:1199` | fn | `torch_changed` |
+| `crates/desktop/src/app.rs:1211` | fn | `mirror_changed` |
+| `crates/desktop/src/app.rs:1219` | fn | `rotate` |
+| `crates/desktop/src/app.rs:1226` | fn | `zoom_changed` |
+| `crates/desktop/src/app.rs:1239` | fn | `forget_requested` |
+| `crates/desktop/src/app.rs:1255` | fn | `forget_confirmed` |
+| `crates/desktop/src/app.rs:1264` | fn | `auto_connect_changed` |
+| `crates/desktop/src/app.rs:1271` | fn | `clear_wifi_devices` |
+| `crates/desktop/src/app.rs:1284` | fn | `auto_scan_changed` |
+| `crates/desktop/src/app.rs:1309` | fn | `copy_diagnostics` |
+| `crates/desktop/src/app.rs:1362` | mod | `tests` |
+| `crates/desktop/src/app.rs:1366` | fn | `redraw_notifications_coalesce_until_delivered` |
+| `crates/desktop/src/app.rs:1376` | fn | `pairing_wait_is_bounded_and_returns_decision` |
 | `crates/desktop/src/config.rs:12` | const | pub `BITRATES` |
 | `crates/desktop/src/config.rs:14` | fn | `default_vcam_format` |
 | `crates/desktop/src/config.rs:18` | fn | `default_playout_fps_cap` |
 | `crates/desktop/src/config.rs:24` | struct | pub `Config` |
-| `crates/desktop/src/config.rs:47` | impl | `Default` |
-| `crates/desktop/src/config.rs:48` | fn | `default` |
-| `crates/desktop/src/config.rs:69` | impl | `Config` |
-| `crates/desktop/src/config.rs:70` | fn | pub `playout_fps_cap` |
-| `crates/desktop/src/config.rs:74` | fn | pub `vcam_pixel_format` |
-| `crates/desktop/src/config.rs:81` | fn | pub `video` |
-| `crates/desktop/src/config.rs:94` | fn | pub `transport` |
-| `crates/desktop/src/config.rs:101` | fn | pub `bitrate_index` |
-| `crates/desktop/src/config.rs:109` | fn | `host_name` |
-| `crates/desktop/src/config.rs:124` | fn | `random_id` |
-| `crates/desktop/src/config.rs:136` | fn | pub `encode_hex` |
-| `crates/desktop/src/config.rs:140` | fn | pub `decode_hex` |
-| `crates/desktop/src/config.rs:152` | struct | pub `TrustedDevice` |
-| `crates/desktop/src/config.rs:160` | enum | `Stored` |
-| `crates/desktop/src/config.rs:166` | struct | `StoredDevice` |
-| `crates/desktop/src/config.rs:171` | struct | pub `FileTrustStore` |
-| `crates/desktop/src/config.rs:176` | impl | `FileTrustStore` |
-| `crates/desktop/src/config.rs:177` | fn | pub `load` |
-| `crates/desktop/src/config.rs:207` | fn | pub `paired` |
-| `crates/desktop/src/config.rs:213` | fn | pub `forget` |
-| `crates/desktop/src/config.rs:220` | fn | `save` |
-| `crates/desktop/src/config.rs:244` | impl | `TrustStore` |
-| `crates/desktop/src/config.rs:245` | fn | `pinned_fingerprint` |
-| `crates/desktop/src/config.rs:253` | fn | `pin` |
-| `crates/desktop/src/config.rs:257` | fn | `pin_with_name` |
-| `crates/desktop/src/config.rs:271` | struct | pub `Store` |
-| `crates/desktop/src/config.rs:276` | impl | `Store` |
-| `crates/desktop/src/config.rs:277` | fn | pub `open` |
-| `crates/desktop/src/config.rs:289` | fn | pub `config` |
-| `crates/desktop/src/config.rs:301` | fn | pub `save` |
-| `crates/desktop/src/config.rs:308` | mod | `tests` |
-| `crates/desktop/src/config.rs:312` | fn | `hex_round_trips` |
-| `crates/desktop/src/config.rs:325` | fn | `indexes_follow_the_config` |
-| `crates/desktop/src/config.rs:362` | fn | `old_config_files_default_to_60_fps_playout_cap` |
-| `crates/desktop/src/config.rs:370` | fn | `explicit_playout_fps_cap_values_are_preserved` |
-| `crates/desktop/src/config.rs:379` | fn | `the_trust_store_persists_names_and_pins` |
-| `crates/desktop/src/config.rs:399` | fn | `old_trust_files_without_names_still_load` |
-| `crates/desktop/src/config.rs:411` | fn | `config_files_round_trip` |
-| `crates/desktop/src/config.rs:433` | fn | `old_config_files_default_auto_scan_off` |
-| `crates/desktop/src/config.rs:440` | fn | `explicit_auto_scan_values_are_preserved` |
-| `crates/desktop/src/config.rs:448` | fn | `old_config_files_default_to_nv12_vcam_format` |
+| `crates/desktop/src/config.rs:52` | impl | `Default` |
+| `crates/desktop/src/config.rs:53` | fn | `default` |
+| `crates/desktop/src/config.rs:75` | impl | `Config` |
+| `crates/desktop/src/config.rs:76` | fn | pub `playout_fps_cap` |
+| `crates/desktop/src/config.rs:80` | fn | pub `vcam_pixel_format` |
+| `crates/desktop/src/config.rs:87` | fn | pub `video` |
+| `crates/desktop/src/config.rs:100` | fn | pub `transport` |
+| `crates/desktop/src/config.rs:107` | fn | pub `bitrate_index` |
+| `crates/desktop/src/config.rs:115` | fn | `host_name` |
+| `crates/desktop/src/config.rs:130` | fn | `random_id` |
+| `crates/desktop/src/config.rs:142` | fn | pub `encode_hex` |
+| `crates/desktop/src/config.rs:146` | fn | pub `decode_hex` |
+| `crates/desktop/src/config.rs:158` | struct | pub `TrustedDevice` |
+| `crates/desktop/src/config.rs:166` | enum | `Stored` |
+| `crates/desktop/src/config.rs:172` | struct | `StoredDevice` |
+| `crates/desktop/src/config.rs:177` | struct | pub `FileTrustStore` |
+| `crates/desktop/src/config.rs:182` | impl | `FileTrustStore` |
+| `crates/desktop/src/config.rs:183` | fn | pub `load` |
+| `crates/desktop/src/config.rs:213` | fn | pub `paired` |
+| `crates/desktop/src/config.rs:219` | fn | pub `forget` |
+| `crates/desktop/src/config.rs:226` | fn | `save` |
+| `crates/desktop/src/config.rs:250` | impl | `TrustStore` |
+| `crates/desktop/src/config.rs:251` | fn | `pinned_fingerprint` |
+| `crates/desktop/src/config.rs:259` | fn | `pin` |
+| `crates/desktop/src/config.rs:263` | fn | `pin_with_name` |
+| `crates/desktop/src/config.rs:277` | struct | pub `Store` |
+| `crates/desktop/src/config.rs:282` | impl | `Store` |
+| `crates/desktop/src/config.rs:283` | fn | pub `open` |
+| `crates/desktop/src/config.rs:295` | fn | pub `config` |
+| `crates/desktop/src/config.rs:307` | fn | pub `save` |
+| `crates/desktop/src/config.rs:314` | mod | `tests` |
+| `crates/desktop/src/config.rs:318` | fn | `hex_round_trips` |
+| `crates/desktop/src/config.rs:331` | fn | `indexes_follow_the_config` |
+| `crates/desktop/src/config.rs:368` | fn | `old_config_files_default_to_60_fps_playout_cap` |
+| `crates/desktop/src/config.rs:376` | fn | `explicit_playout_fps_cap_values_are_preserved` |
+| `crates/desktop/src/config.rs:385` | fn | `the_trust_store_persists_names_and_pins` |
+| `crates/desktop/src/config.rs:405` | fn | `old_trust_files_without_names_still_load` |
+| `crates/desktop/src/config.rs:417` | fn | `config_files_round_trip` |
+| `crates/desktop/src/config.rs:439` | fn | `old_config_files_default_auto_scan_off` |
+| `crates/desktop/src/config.rs:446` | fn | `explicit_auto_scan_values_are_preserved` |
+| `crates/desktop/src/config.rs:454` | fn | `old_config_files_default_to_nv12_vcam_format` |
 | `crates/desktop/src/gpu_preview.rs:29` | const | `GL_TEXTURE_2D` |
 | `crates/desktop/src/gpu_preview.rs:30` | const | `GL_TEXTURE_BINDING_2D` |
 | `crates/desktop/src/gpu_preview.rs:31` | const | `GL_UNPACK_ALIGNMENT` |
@@ -1518,7 +1518,7 @@ vcam-dal -> (no workspace deps)
 | `crates/desktop/ui/app.slint:181` | callback | `settings` |
 | `crates/desktop/ui/app.slint:182` | callback | `settings` |
 
-### android (450 anchors)
+### android (452 anchors)
 
 | Anchor | Kind | Symbol |
 | --- | --- | --- |
@@ -1880,51 +1880,53 @@ vcam-dal -> (no workspace deps)
 | `crates/android/src/phone.rs:222` | fn | `decide` |
 | `crates/android/src/phone.rs:226` | struct | `Phone` |
 | `crates/android/src/phone.rs:247` | static | `PHONE` |
-| `crates/android/src/phone.rs:250` | static | `INITIAL_CAMERAS` |
-| `crates/android/src/phone.rs:252` | fn | `identity_at` |
-| `crates/android/src/phone.rs:266` | fn | `phone` |
-| `crates/android/src/phone.rs:309` | fn | pub `start` |
-| `crates/android/src/phone.rs:328` | fn | pub `set_cameras` |
-| `crates/android/src/phone.rs:377` | fn | pub `set_address` |
-| `crates/android/src/phone.rs:406` | fn | pub `set_codec_config` |
-| `crates/android/src/phone.rs:421` | fn | pub `push_video` |
-| `crates/android/src/phone.rs:439` | fn | pub `report_error` |
-| `crates/android/src/phone.rs:451` | fn | pub `report_permission_result` |
-| `crates/android/src/phone.rs:464` | fn | pub `run_ui` |
-| `crates/android/src/phone.rs:558` | fn | `summary` |
-| `crates/android/src/phone.rs:565` | impl | `Phone` |
-| `crates/android/src/phone.rs:566` | fn | `update` |
-| `crates/android/src/phone.rs:577` | fn | `camera` |
-| `crates/android/src/phone.rs:582` | fn | `broadcast_state` |
-| `crates/android/src/phone.rs:594` | fn | `refresh_clients` |
-| `crates/android/src/phone.rs:607` | fn | `current_pairing_code` |
-| `crates/android/src/phone.rs:619` | fn | `refresh_pairing_code` |
-| `crates/android/src/phone.rs:633` | fn | `restart_if_running` |
-| `crates/android/src/phone.rs:643` | fn | `max_connections_changed` |
-| `crates/android/src/phone.rs:657` | fn | `advertise_changed` |
-| `crates/android/src/phone.rs:669` | fn | `show_prompt` |
-| `crates/android/src/phone.rs:684` | fn | `resolve_prompt` |
-| `crates/android/src/phone.rs:689` | fn | `forget` |
-| `crates/android/src/phone.rs:694` | fn | `torch_changed` |
-| `crates/android/src/phone.rs:701` | fn | `serve` |
-| `crates/android/src/phone.rs:706` | fn | `serve_locked` |
-| `crates/android/src/phone.rs:763` | fn | `restart_sender` |
-| `crates/android/src/phone.rs:781` | fn | `events` |
-| `crates/android/src/phone.rs:895` | fn | `spawn_live_stats` |
-| `crates/android/src/phone.rs:924` | fn | `stream_parameters` |
-| `crates/android/src/phone.rs:938` | fn | `restart_camera` |
-| `crates/android/src/phone.rs:950` | fn | `settings_changed` |
-| `crates/android/src/phone.rs:977` | fn | `shutdown` |
-| `crates/android/src/phone.rs:1000` | fn | `hex` |
-| `crates/android/src/phone.rs:1005` | mod | `tests` |
-| `crates/android/src/phone.rs:1008` | fn | `temp_dir` |
-| `crates/android/src/phone.rs:1017` | fn | `computers_are_remembered_with_their_names` |
-| `crates/android/src/phone.rs:1044` | fn | `old_lists_without_names_still_load` |
-| `crates/android/src/phone.rs:1056` | fn | `strange_ids_are_never_stored` |
-| `crates/android/src/phone.rs:1067` | fn | `names_are_bounded_and_cleaned` |
-| `crates/android/src/phone.rs:1074` | fn | `prompts_are_answered_in_order` |
-| `crates/android/src/phone.rs:1089` | fn | `an_unanswered_prompt_is_denied` |
-| `crates/android/src/phone.rs:1101` | fn | `a_connection_task_can_wait_for_the_answer` |
+| `crates/android/src/phone.rs:251` | static | `PENDING_UI` |
+| `crates/android/src/phone.rs:254` | static | `INITIAL_CAMERAS` |
+| `crates/android/src/phone.rs:256` | fn | `identity_at` |
+| `crates/android/src/phone.rs:270` | fn | `phone` |
+| `crates/android/src/phone.rs:313` | fn | pub `start` |
+| `crates/android/src/phone.rs:333` | fn | pub `set_cameras` |
+| `crates/android/src/phone.rs:382` | fn | pub `set_address` |
+| `crates/android/src/phone.rs:411` | fn | pub `set_codec_config` |
+| `crates/android/src/phone.rs:426` | fn | pub `push_video` |
+| `crates/android/src/phone.rs:444` | fn | pub `report_error` |
+| `crates/android/src/phone.rs:456` | fn | pub `report_permission_result` |
+| `crates/android/src/phone.rs:469` | fn | pub `run_ui` |
+| `crates/android/src/phone.rs:547` | fn | `summary` |
+| `crates/android/src/phone.rs:554` | impl | `Phone` |
+| `crates/android/src/phone.rs:555` | fn | `update` |
+| `crates/android/src/phone.rs:566` | fn | `publish_ui` |
+| `crates/android/src/phone.rs:621` | fn | `camera` |
+| `crates/android/src/phone.rs:626` | fn | `broadcast_state` |
+| `crates/android/src/phone.rs:638` | fn | `refresh_clients` |
+| `crates/android/src/phone.rs:651` | fn | `current_pairing_code` |
+| `crates/android/src/phone.rs:663` | fn | `refresh_pairing_code` |
+| `crates/android/src/phone.rs:677` | fn | `restart_if_running` |
+| `crates/android/src/phone.rs:687` | fn | `max_connections_changed` |
+| `crates/android/src/phone.rs:701` | fn | `advertise_changed` |
+| `crates/android/src/phone.rs:713` | fn | `show_prompt` |
+| `crates/android/src/phone.rs:728` | fn | `resolve_prompt` |
+| `crates/android/src/phone.rs:733` | fn | `forget` |
+| `crates/android/src/phone.rs:738` | fn | `torch_changed` |
+| `crates/android/src/phone.rs:745` | fn | `serve` |
+| `crates/android/src/phone.rs:750` | fn | `serve_locked` |
+| `crates/android/src/phone.rs:807` | fn | `restart_sender` |
+| `crates/android/src/phone.rs:825` | fn | `events` |
+| `crates/android/src/phone.rs:939` | fn | `spawn_live_stats` |
+| `crates/android/src/phone.rs:968` | fn | `stream_parameters` |
+| `crates/android/src/phone.rs:982` | fn | `restart_camera` |
+| `crates/android/src/phone.rs:994` | fn | `settings_changed` |
+| `crates/android/src/phone.rs:1021` | fn | `shutdown` |
+| `crates/android/src/phone.rs:1044` | fn | `hex` |
+| `crates/android/src/phone.rs:1049` | mod | `tests` |
+| `crates/android/src/phone.rs:1052` | fn | `temp_dir` |
+| `crates/android/src/phone.rs:1061` | fn | `computers_are_remembered_with_their_names` |
+| `crates/android/src/phone.rs:1088` | fn | `old_lists_without_names_still_load` |
+| `crates/android/src/phone.rs:1100` | fn | `strange_ids_are_never_stored` |
+| `crates/android/src/phone.rs:1111` | fn | `names_are_bounded_and_cleaned` |
+| `crates/android/src/phone.rs:1118` | fn | `prompts_are_answered_in_order` |
+| `crates/android/src/phone.rs:1133` | fn | `an_unanswered_prompt_is_denied` |
+| `crates/android/src/phone.rs:1145` | fn | `a_connection_task_can_wait_for_the_answer` |
 | `crates/android/ui/app.slint:6` | component | `Pill` |
 | `crates/android/ui/app.slint:7` | in | `property` |
 | `crates/android/ui/app.slint:8` | in | `property` |
@@ -2061,7 +2063,7 @@ vcam-dal -> (no workspace deps)
 | `crates/android/build.rs` | 3 |
 | `crates/android/src/bridge.rs` | 484 |
 | `crates/android/src/lib.rs` | 149 |
-| `crates/android/src/phone.rs` | 1119 |
+| `crates/android/src/phone.rs` | 1163 |
 | `crates/android/ui/app.slint` | 551 |
 | `crates/codec/Cargo.toml` | 13 |
 | `crates/codec/src/converter.rs` | 883 |
@@ -2084,8 +2086,8 @@ vcam-dal -> (no workspace deps)
 | `crates/core/tests/session.rs` | 1759 |
 | `crates/desktop/Cargo.toml` | 32 |
 | `crates/desktop/build.rs` | 3 |
-| `crates/desktop/src/app.rs` | 1393 |
-| `crates/desktop/src/config.rs` | 461 |
+| `crates/desktop/src/app.rs` | 1407 |
+| `crates/desktop/src/config.rs` | 467 |
 | `crates/desktop/src/gpu_preview.rs` | 521 |
 | `crates/desktop/src/main.rs` | 464 |
 | `crates/desktop/src/pipeline.rs` | 1652 |

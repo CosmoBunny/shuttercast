@@ -245,6 +245,10 @@ struct Phone {
 }
 
 static PHONE: OnceLock<Arc<Phone>> = OnceLock::new();
+/// UI weak ref staged by `run_ui` if the Slint thread starts before
+/// `Native.start` initialises `PHONE` (otherwise the first frame would stay on
+/// its default "Starting…" status with no callbacks wired).
+static PENDING_UI: Mutex<Option<slint::Weak<AppWindow>>> = Mutex::new(None);
 /// Camera info can arrive from `MainActivity.onCreate` before `Native.start`
 /// initialises `PHONE` (G08). Keep the first snapshot until `phone()` runs.
 static INITIAL_CAMERAS: Mutex<Vec<CameraInfo>> = Mutex::new(Vec::new());
@@ -280,7 +284,7 @@ fn phone(config: StartConfig) -> Arc<Phone> {
                 runtime,
                 sender: Mutex::new(None),
                 lifecycle: tokio::sync::Mutex::new(()),
-                ui: Mutex::new(None),
+                ui: Mutex::new(PENDING_UI.lock().unwrap().take()),
                 settings: Mutex::new(Settings {
                     cameras: initial_cameras,
                     camera: 0,
@@ -308,6 +312,7 @@ fn phone(config: StartConfig) -> Arc<Phone> {
 
 pub fn start(config: StartConfig) {
     let phone = phone(config);
+    phone.publish_ui();
     let handle = phone.runtime.handle().clone();
     handle.spawn(async move {
         if let Err(err) = phone.serve().await {
@@ -463,16 +468,110 @@ pub fn report_permission_result(granted: bool) {
 
 pub fn run_ui() {
     let ui = AppWindow::new().expect("the window can be created");
+    *PENDING_UI.lock().unwrap() = Some(ui.as_weak());
     if let Some(phone) = PHONE.get() {
         *phone.ui.lock().unwrap() = Some(ui.as_weak());
-        let address = phone.advertise_address.lock().unwrap().to_string();
-        let running = phone.sender.lock().unwrap().is_some();
-        let stream = phone.stream.lock().unwrap().clone();
+        phone.publish_ui();
+    }
+    // Wire callbacks unconditionally. `PHONE` may be initialised just after
+    // the Slint thread starts; look it up at callback time instead of skipping
+    // registration (which left the UI stuck on "Starting…").
+    ui.on_toggle_requested(move || {
+        if let Some(phone) = PHONE.get() {
+            if phone.sender.lock().unwrap().is_some() {
+                phone.shutdown();
+            } else {
+                start(StartConfig {
+                    files_dir: phone.config.files_dir.clone(),
+                    address: phone.config.address,
+                    device_name: phone.config.device_name.clone(),
+                    model: phone.config.model.clone(),
+                    os: phone.config.os.clone(),
+                });
+            }
+        }
+    });
+    ui.on_settings_changed(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.settings_changed();
+        }
+    });
+    ui.on_torch_changed(move |on| {
+        if let Some(phone) = PHONE.get() {
+            phone.torch_changed(on);
+        }
+    });
+    ui.on_forget_requested(move |id| {
+        if let Some(phone) = PHONE.get() {
+            phone.forget(id.as_str());
+        }
+    });
+    ui.on_prompt_accepted(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.resolve_prompt(true);
+        }
+    });
+    ui.on_prompt_rejected(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.resolve_prompt(false);
+        }
+    });
+    ui.on_code_tick(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.refresh_pairing_code();
+        }
+    });
+    ui.on_settings_open_requested(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.refresh_pairing_code();
+        }
+    });
+    ui.on_settings_closed(move || {
+        if let Some(phone) = PHONE.get() {
+            phone.refresh_pairing_code();
+        }
+    });
+    ui.on_max_connections_changed(move |index| {
+        if let Some(phone) = PHONE.get() {
+            phone.max_connections_changed(index);
+        }
+    });
+    ui.on_advertise_changed(move |on| {
+        if let Some(phone) = PHONE.get() {
+            phone.advertise_changed(on);
+        }
+    });
+    ui.run().expect("the event loop runs");
+}
+
+fn summary(video: &VideoConfig) -> String {
+    format!(
+        "{}×{} · {} fps · {} kbps",
+        video.width, video.height, video.fps, video.bitrate_kbps
+    )
+}
+
+impl Phone {
+    fn update(&self, apply: impl FnOnce(&AppWindow) + Send + 'static) {
+        let weak = self.ui.lock().unwrap().clone();
+        if let Some(weak) = weak {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply(&ui);
+                }
+            });
+        }
+    }
+
+    fn publish_ui(&self) {
+        let address = self.advertise_address.lock().unwrap().to_string();
+        let running = self.sender.lock().unwrap().is_some();
+        let stream = self.stream.lock().unwrap().clone();
         let streaming = stream.is_some();
         let stats = stream.as_ref().map(summary).unwrap_or_default();
-        let client_name = phone.client_name.lock().unwrap().clone();
+        let client_name = self.client_name.lock().unwrap().clone();
         let (names, selected, max_connections_index, advertise) = {
-            let settings = phone.settings.lock().unwrap();
+            let settings = self.settings.lock().unwrap();
             (
                 settings
                     .cameras
@@ -484,14 +583,14 @@ pub fn run_ui() {
                 settings.advertise,
             )
         };
-        let pairing_code = match phone.current_pairing_code() {
+        let pairing_code = match self.current_pairing_code() {
             Some(code) => {
-                *phone.pairing_code.lock().unwrap() = code.clone();
+                *self.pairing_code.lock().unwrap() = code.clone();
                 code
             }
-            None => phone.pairing_code.lock().unwrap().clone(),
+            None => self.pairing_code.lock().unwrap().clone(),
         };
-        phone.update(move |ui| {
+        self.update(move |ui| {
             ui.set_address(address.into());
             ui.set_port(i32::from(DEFAULT_PORT));
             ui.set_running(running);
@@ -515,63 +614,8 @@ pub fn run_ui() {
                 .into(),
             );
         });
-        phone.refresh_clients();
-        phone.show_prompt();
-        let phone = phone.clone();
-        ui.on_toggle_requested(move || {
-            if phone.sender.lock().unwrap().is_some() {
-                phone.shutdown();
-            } else {
-                start(StartConfig {
-                    files_dir: phone.config.files_dir.clone(),
-                    address: phone.config.address,
-                    device_name: phone.config.device_name.clone(),
-                    model: phone.config.model.clone(),
-                    os: phone.config.os.clone(),
-                });
-            }
-        });
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_settings_changed(move || phone.settings_changed());
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_torch_changed(move |on| phone.torch_changed(on));
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_forget_requested(move |id| phone.forget(id.as_str()));
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_prompt_accepted(move || phone.resolve_prompt(true));
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_prompt_rejected(move || phone.resolve_prompt(false));
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_code_tick(move || phone.refresh_pairing_code());
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_settings_open_requested(move || phone.refresh_pairing_code());
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_settings_closed(move || phone.refresh_pairing_code());
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_max_connections_changed(move |index| phone.max_connections_changed(index));
-        let phone = PHONE.get().expect("the phone is initialised").clone();
-        ui.on_advertise_changed(move |on| phone.advertise_changed(on));
-    }
-    ui.run().expect("the event loop runs");
-}
-
-fn summary(video: &VideoConfig) -> String {
-    format!(
-        "{}×{} · {} fps · {} kbps",
-        video.width, video.height, video.fps, video.bitrate_kbps
-    )
-}
-
-impl Phone {
-    fn update(&self, apply: impl FnOnce(&AppWindow) + Send + 'static) {
-        let weak = self.ui.lock().unwrap().clone();
-        if let Some(weak) = weak {
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    apply(&ui);
-                }
-            });
-        }
+        self.refresh_clients();
+        self.show_prompt();
     }
 
     fn camera(&self) -> Option<CameraInfo> {
