@@ -950,9 +950,6 @@ impl App {
     ) -> Result<()> {
         let config = self.config.lock().unwrap().clone();
         let video = config.video();
-        let (decision_tx, decision_rx) = std::sync::mpsc::channel();
-        *self.pairing.lock().unwrap() = Some(decision_tx);
-        let ui = self.ui.clone();
         let accept_new = self.accept_new;
         let pair_code = self
             .pair_code_override
@@ -975,25 +972,18 @@ impl App {
             client_name: config.client_name.clone(),
             trust: self.store.trust.clone(),
         };
-        let connected = Receiver::connect(receiver_config, options, move |hello, _code| {
-            if accept_new {
-                return match pair_code {
-                    Some(code) => PairingDecision::AcceptWithCode(code),
-                    None => PairingDecision::Accept,
-                };
+        let connected = Receiver::connect(receiver_config, options, move |_hello, _code| {
+            if let Some(code) = pair_code {
+                PairingDecision::AcceptWithCode(code)
+            } else if accept_new {
+                PairingDecision::Accept
+            } else {
+                // The old blocking pairing popup was removed; scan-list rows
+                // supply the phone's 6-digit code through pair_code_override.
+                PairingDecision::Reject
             }
-            let name = SharedString::from(hello.device_name.as_str());
-            let _ = ui.upgrade_in_event_loop(move |ui| {
-                ui.set_pairing_device(name);
-                ui.set_pairing_code(String::new().into());
-                ui.set_pairing_visible(true);
-            });
-            // G09: bound `block_in_place(blocking_recv)` so an ignored pairing
-            // dialog never hangs a Tokio worker indefinitely.
-            wait_for_pairing(&decision_rx, PAIRING_TIMEOUT)
         })
         .await;
-        *self.pairing.lock().unwrap() = None;
         let mut receiver = connected?;
         let hello = receiver.hello().clone();
         *self.connected_id.lock().unwrap() = hello.device_id.clone();

@@ -247,6 +247,7 @@ export component AppWindow inherits Window {
             return reject;
         }
         HorizontalLayout {
+            visible: false;
             width: parent.width;
             height: parent.height;
             if !root.fullscreen: Rectangle {
@@ -661,7 +662,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.pairing-visible: Rectangle {
+    if false: Rectangle {
         width: parent.width;
         height: parent.height;
         background: #000000aa;
@@ -832,7 +833,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.settings-visible: SettingsWindow {
+    SettingsWindow {
         x: 0px;
         y: 0px;
         width: parent.width;

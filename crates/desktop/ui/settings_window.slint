@@ -1310,6 +1310,7 @@ component ConnectionEntry inherits Rectangle {
     property <bool> code-open: false;
     property <string> code: "";
     property <string> last-code: "";
+    property <bool> code-ready: root.code.character-count == 6;
     property <bool> active-connected: root.connected && root.selected;
     property <float> code-progress: root.code-open && !root.active-connected && root.needs-code ? 1.0 : 0.0;
     animate code-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
@@ -1440,7 +1441,8 @@ component ConnectionEntry inherits Rectangle {
             border-radius: 14px;
             border-width: 1px;
             border-color: #ffffff;
-            background: pair-touch.has-hover ? #1c1c20 : #141416;
+            background: root.code-ready ? (pair-touch.has-hover ? #1c1c20 : #141416) : #0d0e11;
+            opacity: root.code-ready ? 1.0 : 0.45;
 
             Text {
                 text: "Pair";
@@ -1451,6 +1453,7 @@ component ConnectionEntry inherits Rectangle {
                 vertical-alignment: center;
             }
             pair-touch := TouchArea {
+                enabled: root.code-ready;
                 clicked => {
                     root.code-open = false;
                     root.pair(root.code);
