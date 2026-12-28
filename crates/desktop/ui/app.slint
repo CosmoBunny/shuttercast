@@ -820,7 +820,11 @@ export component AppWindow inherits Window {
         selected-vcam-format <=> root.selected-vcam-format;
         camera-names: root.camera-names;
         selected-camera <=> root.selected-camera;
+        auto-connect <=> root.auto-connect;
+        auto-scan <=> root.auto-scan;
         closed => { root.settings-closed(); }
+        auto-connect-changed(on) => { root.auto-connect-changed(on); }
+        auto-scan-changed(on) => { root.auto-scan-changed(on); }
         height-changed(index) => { root.settings-changed(); }
         width-changed(index) => { root.settings-changed(); }
         fps-changed(index) => { root.settings-changed(); }

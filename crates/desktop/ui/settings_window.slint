@@ -3813,6 +3813,8 @@ component ConnectPage inherits Rectangle {
     in-out property <bool> connected-expanded: true;
     in-out property <bool> known-expanded: true;
     in-out property <[bool]> forgotten: [false, false, false];
+    callback auto-connect-changed(bool);
+    callback auto-scan-changed(bool);
 
     in-out property <bool> connected-menu-open: false;
     property <float> connected-menu-progress: root.connected-menu-open ? 1.0 : 0.0;
@@ -3983,6 +3985,7 @@ component ConnectPage inherits Rectangle {
                     MiniToggle {
                         x: parent.width - 16px - self.width; y: 11px;
                         checked <=> root.auto-connect;
+                        toggled(on) => { root.auto-connect-changed(on); }
                     }
                     Rectangle {
                         x: 16px; y: 48px;
@@ -4001,6 +4004,7 @@ component ConnectPage inherits Rectangle {
                     MiniToggle {
                         x: parent.width - 16px - self.width; y: 59px;
                         checked <=> root.auto-scan;
+                        toggled(on) => { root.auto-scan-changed(on); }
                     }
                 }
 
@@ -4242,6 +4246,8 @@ export component SettingsWindow inherits Rectangle {
     in-out property <int> light-strip-width: 78;
     in-out property <int> light-strip-count: 3;
     in-out property <int> light-interval-sec: 18;
+    in-out property <bool> auto-connect: true;
+    in-out property <bool> auto-scan: false;
 
     // Animated numeric coordinate of the active tab's top edge, in the
     // outer window's coordinate space. Path command elements bind directly
@@ -4263,6 +4269,8 @@ export component SettingsWindow inherits Rectangle {
     callback strip-width-changed(int);
     callback strip-count-changed(int);
     callback interval-changed(int);
+    callback auto-connect-changed(bool);
+    callback auto-scan-changed(bool);
 
     function parsed_px(label: string, fallback: int) -> int {
         return label == "1920p" ? 1920 : label == "1600p" ? 1600 : label == "1440p" ? 1440
@@ -4651,7 +4659,12 @@ export component SettingsWindow inherits Rectangle {
             x: 209.151px; y: 0px;
             width: 703.413px; height: parent.height;
             visible: root.active-tab == 2;
-            ConnectPage { }
+            ConnectPage {
+                auto-connect <=> root.auto-connect;
+                auto-scan <=> root.auto-scan;
+                auto-connect-changed(on) => { root.auto-connect-changed(on); }
+                auto-scan-changed(on) => { root.auto-scan-changed(on); }
+            }
         }
 
         // Click-away catches outside clicks; overlays above it catch row clicks.
