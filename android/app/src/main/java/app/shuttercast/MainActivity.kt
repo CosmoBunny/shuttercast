@@ -426,35 +426,101 @@ class MainActivity : NativeActivity() {
         }
         val manager = getSystemService(CameraManager::class.java) ?: return emptyArray()
         val encoders = h264EncoderLimits()
-        return manager.cameraIdList.mapNotNull { id ->
+        val listed = runCatching { manager.cameraIdList.toList() }.getOrDefault(emptyList())
+        val ids = LinkedHashSet<String>()
+        ids.addAll(listed)
+        // Logical multi-camera devices only advertise their physical sensors
+        // through CameraCharacteristics.physicalCameraIds. Include them so a
+        // separately addressable macro / ultra-wide / telephoto sensor can be
+        // selected instead of silently disappearing.
+        for (id in listed) {
             runCatching {
-                val characteristics = manager.getCameraCharacteristics(id)
-                val facing = when (characteristics.get(CameraCharacteristics.LENS_FACING)) {
+                manager.getCameraCharacteristics(id).physicalCameraIds.orEmpty()
+            }.onSuccess { physical -> ids.addAll(physical) }
+                .onFailure { Log.w("Shuttercast", "cannot read physical cameras for $id", it) }
+        }
+
+        data class Entry(
+            val id: String,
+            val facing: String,
+            val rotation: Int,
+            val targets: List<FeasibleTarget>,
+            val probe: CameraCatalog.Probe,
+        )
+
+        val entries = ids.mapNotNull { id ->
+            runCatching {
+                val ch = manager.getCameraCharacteristics(id)
+                val caps = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+                val depthOnly = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT) &&
+                    !caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE)
+                if (depthOnly) {
+                    Log.i("Shuttercast", "cameraProbe id=$id skipped: depth-only output")
+                    return@runCatching null
+                }
+                val facing = when (ch.get(CameraCharacteristics.LENS_FACING)) {
                     CameraCharacteristics.LENS_FACING_FRONT -> "front"
                     CameraCharacteristics.LENS_FACING_BACK -> "back"
                     else -> "external"
                 }
-                val rotation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
-                val targets = feasibleTargets(characteristics, encoders)
-                Log.i("Shuttercast", "cameraInfo id=$id encoders=${encoders.size} targets=${targets.size} " +
-                    targets.take(12).joinToString { "${it.width}x${it.height}@${it.fps}/${it.sensorFps}" })
-                val largest = targets.maxByOrNull { it.width.toLong() * it.height }
-                val width = largest?.width ?: 1280
-                val height = largest?.height ?: 720
-                val fps = largest?.fps ?: 30
-                val label = when (facing) {
-                    "front" -> "Front camera"
-                    "back" -> "Back camera"
-                    else -> "External camera"
+                val rotation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+                val targets = feasibleTargets(ch, encoders)
+                if (targets.isEmpty()) {
+                    Log.i("Shuttercast", "cameraProbe id=$id skipped: no feasible H.264 targets")
+                    return@runCatching null
                 }
-                val spec = targets.joinToString(";") {
-                    "${it.width}:${it.height}:${it.fps}:${it.sensorFps}:${it.maxKbps}"
-                }
-                "$id|$label|$facing|$rotation|$width|$height|$fps|$spec"
-            }.getOrElse {
-                Log.w("Shuttercast", "cannot read camera $id", it)
-                null
+                val active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                val pixel = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                val physical = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val focal = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.firstOrNull() ?: 0f
+                val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                val pixelWidth = pixel?.width ?: active?.width() ?: 0
+                val pixelHeight = pixel?.height ?: active?.height() ?: 0
+                val probe = CameraCatalog.Probe(
+                    id = id,
+                    facing = facing,
+                    pixelWidth = pixelWidth,
+                    pixelHeight = pixelHeight,
+                    sensorWidthMm = physical?.width ?: 0f,
+                    sensorHeightMm = physical?.height ?: 0f,
+                    focalLengthMm = focal,
+                    minFocusDiopters = minFocus,
+                    depthOnly = depthOnly,
+                )
+                Entry(id, facing, rotation, targets, probe)
+            }.onFailure { Log.w("Shuttercast", "cannot read camera $id", it) }.getOrNull()
+        }
+
+        val byId = entries.associateBy { it.id }
+        Log.i(
+            "Shuttercast",
+            "camera probes: " + entries.joinToString {
+                val fov = CameraCatalog.fovDegrees(it.probe)
+                "id=${it.id} facing=${it.facing} px=${it.probe.pixelWidth}x${it.probe.pixelHeight} " +
+                    "sensor=${it.probe.sensorWidthMm}x${it.probe.sensorHeightMm}mm " +
+                    "focal=${it.probe.focalLengthMm}mm fov=${"%.1f".format(fov)} " +
+                    "minFocus=${it.probe.minFocusDiopters}D targets=${it.targets.size}"
+            },
+        )
+        val classified = CameraCatalog.classify(entries.map { it.probe })
+        return classified.mapNotNull { camera ->
+            val entry = byId[camera.id] ?: return@mapNotNull null
+            val targets = entry.targets
+            Log.i(
+                "Shuttercast",
+                "cameraInfo id=${camera.id} label=${camera.label} kind=${camera.kind} " +
+                    "targets=${targets.size} " +
+                    targets.take(12).joinToString { "${it.width}x${it.height}@${it.fps}/${it.sensorFps}" },
+            )
+            val largest = targets.maxByOrNull { it.width.toLong() * it.height }
+            val width = largest?.width ?: 1280
+            val height = largest?.height ?: 720
+            val fps = largest?.fps ?: 30
+            val spec = targets.joinToString(";") {
+                "${it.width}:${it.height}:${it.fps}:${it.sensorFps}:${it.maxKbps}"
             }
+            "${camera.id}|${camera.label}|${camera.facing}|${entry.rotation}|$width|$height|$fps|$spec"
         }.toTypedArray()
     }
 

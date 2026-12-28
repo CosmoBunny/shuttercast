@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,9 @@ use shuttercast_core::discovery::{Browser, DiscoveredDevice};
 use shuttercast_core::receiver::{
     ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent, ReceiverStats,
 };
-use shuttercast_core::session::{AudioCodec, QualityProfile, Transport, VideoCodec, VideoTarget};
+use shuttercast_core::session::{
+    AudioCodec, CameraInfo, Facing, QualityProfile, Transport, VideoCodec, VideoTarget,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::audio::{self, AudioHandle};
@@ -226,6 +229,21 @@ fn audio_input_index(inputs: &[AudioInputInfo], selected: &str) -> i32 {
         .map_or(0, |index| (index + 1) as i32)
 }
 
+fn extra_sensor_labels(cameras: &[CameraInfo], facing: Facing, limit: usize) -> Vec<SharedString> {
+    let mut seen_main = false;
+    let mut labels = Vec::new();
+    for camera in cameras.iter().filter(|camera| camera.facing == facing) {
+        if !seen_main {
+            seen_main = true;
+            continue;
+        }
+        if labels.len() < limit {
+            labels.push(SharedString::from(camera.label.as_str()));
+        }
+    }
+    labels
+}
+
 fn bitrate_labels() -> Vec<SharedString> {
     BITRATES
         .iter()
@@ -321,6 +339,136 @@ pub struct App {
     last_zoom: Mutex<Instant>,
     camera_index: std::sync::atomic::AtomicUsize,
     audio_inputs: Mutex<AudioInputs>,
+    visualizer: Mutex<VisualizerState>,
+}
+
+struct VisualizerState {
+    phase: f32,
+    last_tick: Instant,
+}
+
+impl Default for VisualizerState {
+    fn default() -> Self {
+        Self {
+            phase: 0.0,
+            last_tick: Instant::now(),
+        }
+    }
+}
+
+fn sample_ribbon_band(bands: &[f32], u: f32, shift: f32) -> f32 {
+    let n = bands.len();
+    if n == 0 {
+        return 0.0;
+    }
+    let mut pos = u * (n - 1) as f32 + shift;
+    if pos < 0.0 {
+        pos = -pos;
+    }
+    let max = (n - 1) as f32;
+    if pos > max {
+        pos = 2.0 * max - pos;
+    }
+    pos = pos.clamp(0.0, max);
+    let i = pos.floor() as usize;
+    let f = pos - i as f32;
+    let smooth = |idx: usize| {
+        let left = bands[idx.saturating_sub(1)];
+        let center = bands[idx.min(n - 1)];
+        let right = bands[(idx + 1).min(n - 1)];
+        0.25 * left + 0.5 * center + 0.25 * right
+    };
+    let a = smooth(i);
+    let b = smooth((i + 1).min(n - 1));
+    (a * (1.0 - f) + b * f).clamp(0.0, 1.0)
+}
+
+fn build_ribbon_path(bands: &[f32], phase: f32, layer: usize) -> String {
+    let (offset, speed, shift, gain, thickness_gain) = match layer {
+        0 => (0.0f32, 0.42f32, 0.0f32, 1.0f32, 1.0f32),
+        1 => (0.33, -0.30, 7.0, 0.9, 0.9),
+        _ => (0.67, 0.56, -5.0, 0.76, 0.78),
+    };
+    let energy = if bands.is_empty() {
+        0.0
+    } else {
+        (bands.iter().map(|v| v * v).sum::<f32>() / bands.len() as f32).sqrt()
+    };
+    const POINTS: usize = 33;
+    const X0: f32 = 36.0;
+    const X1: f32 = 541.0;
+    const MID: f32 = 119.0;
+    let mut xs = [0.0f32; POINTS];
+    let mut tops = [0.0f32; POINTS];
+    let mut bottoms = [0.0f32; POINTS];
+    let tau = std::f32::consts::TAU;
+    for j in 0..POINTS {
+        let u = j as f32 / (POINTS - 1) as f32;
+        let level = sample_ribbon_band(bands, u, shift);
+        let o1 = (tau * (u * 1.85 + phase * speed + offset)).sin();
+        let o2 = (tau * (u * 3.7 - phase * speed * 0.63 + offset * 1.7)).sin();
+        let oscillator = 0.66 * o1 + 0.34 * o2;
+        let amp = (8.0 + level * 52.0 + energy * 24.0) * gain;
+        let center = MID - oscillator * amp * 0.72 - (level - 0.42) * 32.0 * gain;
+        let thickness = (6.0 + level * 30.0 + energy * 12.0) * thickness_gain;
+        let edge = (tau * (u * 3.6 + phase * 0.5 + offset)).sin();
+        let top = (center - thickness * (0.55 + 0.16 * edge)).clamp(12.0, 216.0);
+        let bottom = (center + thickness * (0.55 - 0.16 * edge)).clamp(16.0, 218.0);
+        xs[j] = X0 + (X1 - X0) * u;
+        tops[j] = top;
+        bottoms[j] = bottom;
+    }
+    let mut path = String::with_capacity(POINTS * 96);
+    let _ = write!(path, "M {:.1} {:.1}", xs[0], tops[0]);
+    for i in 0..POINTS - 1 {
+        let p0 = tops[i.saturating_sub(1)];
+        let p1 = tops[i];
+        let p2 = tops[i + 1];
+        let p3 = tops[(i + 2).min(POINTS - 1)];
+        let c1 = p1 + (p2 - p0) / 6.0;
+        let c2 = p2 - (p3 - p1) / 6.0;
+        let dx = xs[i + 1] - xs[i];
+        let _ = write!(
+            path,
+            " C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+            xs[i] + dx / 3.0,
+            c1,
+            xs[i + 1] - dx / 3.0,
+            c2,
+            xs[i + 1],
+            p2
+        );
+    }
+    let _ = write!(path, " L {:.1} {:.1}", xs[POINTS - 1], bottoms[POINTS - 1]);
+    for i in (1..POINTS).rev() {
+        let p0 = bottoms[(i + 1).min(POINTS - 1)];
+        let p1 = bottoms[i];
+        let p2 = bottoms[i - 1];
+        let p3 = bottoms[i.saturating_sub(2)];
+        let c1 = p1 + (p2 - p0) / 6.0;
+        let c2 = p2 - (p3 - p1) / 6.0;
+        let dx = xs[i] - xs[i - 1];
+        let _ = write!(
+            path,
+            " C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+            xs[i] - dx / 3.0,
+            c1,
+            xs[i - 1] + dx / 3.0,
+            c2,
+            xs[i - 1],
+            p2
+        );
+    }
+    path.push_str(" Z");
+    path
+}
+
+fn visualizer_ribbons(bands: &[f32], phase: f32) -> (String, String, String) {
+    (
+        build_ribbon_path(bands, phase, 0),
+        build_ribbon_path(bands, phase, 1),
+        build_ribbon_path(bands, phase, 2),
+    )
 }
 
 fn format_details(stats: &ReceiverStats, hardware_decode: bool, gpu_active: bool) -> String {
@@ -486,7 +634,13 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
             inputs: Vec::new(),
             selected: String::new(),
         }),
+        visualizer: Mutex::new(VisualizerState::default()),
     });
+
+    let (idle_a, idle_b, idle_c) = visualizer_ribbons(&vec![0.0; audio::SPECTRUM_BANDS], 0.0);
+    ui.set_visualizer_ribbon_a(idle_a.into());
+    ui.set_visualizer_ribbon_b(idle_b.into());
+    ui.set_visualizer_ribbon_c(idle_c.into());
 
     gpu_preview::install_preview_notifier(
         &ui,
@@ -666,6 +820,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_audio_input_changed({
         let app = app.clone();
         move |index| app.audio_input_changed(index)
+    });
+    ui.on_audio_spectrum_tick({
+        let app = app.clone();
+        move || app.audio_spectrum_tick()
     });
     ui.on_settings_requested({
         let app = app.clone();
@@ -1210,6 +1368,23 @@ impl App {
             .iter()
             .map(|camera| SharedString::from(camera.label.as_str()))
             .collect();
+        let camera_facings: Vec<SharedString> = hello
+            .cameras
+            .iter()
+            .map(|camera| {
+                SharedString::from(match camera.facing {
+                    Facing::Front => "front",
+                    Facing::Back => "back",
+                    Facing::External => "external",
+                })
+            })
+            .collect();
+        let back_sensor_labels = extra_sensor_labels(&hello.cameras, Facing::Back, 4);
+        let front_sensor_labels = extra_sensor_labels(&hello.cameras, Facing::Front, 2);
+        let has_front_camera = hello
+            .cameras
+            .iter()
+            .any(|camera| camera.facing == Facing::Front);
         let name = SharedString::from(hello.device_name.as_str());
         let connected_id = SharedString::from(hello.device_id.as_str());
         let connected_address = SharedString::from(identity.as_str());
@@ -1246,6 +1421,10 @@ impl App {
             ui.set_audio_muted(false);
             ui.set_status("Streaming".into());
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
+            ui.set_camera_facings(ModelRc::new(VecModel::from(camera_facings)));
+            ui.set_back_sensor_labels(ModelRc::new(VecModel::from(back_sensor_labels)));
+            ui.set_front_sensor_labels(ModelRc::new(VecModel::from(front_sensor_labels)));
+            ui.set_has_front_camera(has_front_camera);
             ui.set_selected_camera(0);
             apply_target_ui(&ui, &ui_targets, target_index);
             let quality_index = QualityProfile::ALL
@@ -1355,6 +1534,7 @@ impl App {
             selected: String::new(),
         };
         let audio_input_options = audio_input_options(&[]);
+        let (idle_a, idle_b, idle_c) = visualizer_ribbons(&vec![0.0; audio::SPECTRUM_BANDS], 0.0);
         self.set(move |ui| {
             ui.set_streaming(false);
             ui.set_fullscreen(false);
@@ -1367,6 +1547,13 @@ impl App {
             ui.set_audio_input_options(ModelRc::new(VecModel::from(audio_input_options)));
             ui.set_selected_audio_input(0);
             ui.set_camera_names(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            ui.set_camera_facings(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            ui.set_back_sensor_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            ui.set_front_sensor_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            ui.set_has_front_camera(false);
+            ui.set_visualizer_ribbon_a(idle_a.into());
+            ui.set_visualizer_ribbon_b(idle_b.into());
+            ui.set_visualizer_ribbon_c(idle_c.into());
         });
         self.refresh_paired();
     }
@@ -1670,6 +1857,39 @@ impl App {
         }
     }
 
+    fn audio_spectrum_tick(&self) {
+        let bands = {
+            let session = self.session.lock().unwrap();
+            session
+                .as_ref()
+                .and_then(|session| session.audio.as_ref())
+                .map(AudioHandle::spectrum)
+                .unwrap_or_else(|| vec![0.0; audio::SPECTRUM_BANDS])
+        };
+        let energy = if bands.is_empty() {
+            0.0
+        } else {
+            (bands.iter().map(|v| v * v).sum::<f32>() / bands.len() as f32).sqrt()
+        };
+        let phase = {
+            let mut visualizer = self.visualizer.lock().unwrap();
+            let now = Instant::now();
+            let dt = now
+                .saturating_duration_since(visualizer.last_tick)
+                .as_secs_f32()
+                .min(0.1);
+            visualizer.last_tick = now;
+            visualizer.phase = (visualizer.phase + dt * (0.08 + energy * 1.5)) % 1.0;
+            visualizer.phase
+        };
+        let (a, b, c) = visualizer_ribbons(&bands, phase);
+        self.set(move |ui| {
+            ui.set_visualizer_ribbon_a(a.into());
+            ui.set_visualizer_ribbon_b(b.into());
+            ui.set_visualizer_ribbon_c(c.into());
+        });
+    }
+
     fn camera_changed(&self, index: i32) {
         let index = index.max(0);
         let targets = {
@@ -1913,6 +2133,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visualizer_ribbons_are_continuous_regions_driven_by_spectrum() {
+        let silence = [0.0f32; audio::SPECTRUM_BANDS];
+        let mut tone = [0.0f32; audio::SPECTRUM_BANDS];
+        for (index, level) in tone.iter_mut().enumerate() {
+            let low = (-((index as f32 - 8.0) / 8.0).powi(2)).exp();
+            let mid = 0.7 * (-((index as f32 - 22.0) / 6.0).powi(2)).exp();
+            *level = (0.15 + 0.75 * low + 0.4 * mid).min(1.0);
+        }
+        let (quiet_a, _, _) = visualizer_ribbons(&silence, 0.0);
+        let (tone_a, tone_b, tone_c) = visualizer_ribbons(&tone, 0.23);
+        let (moved_a, _, _) = visualizer_ribbons(&tone, 0.47);
+        for path in [&quiet_a, &tone_a, &tone_b, &tone_c] {
+            assert!(path.starts_with("M "));
+            assert!(path.ends_with(" Z"));
+            assert!(path.matches(" C ").count() >= 60);
+        }
+        assert_ne!(quiet_a, tone_a, "real spectrum must reshape the ribbons");
+        assert_ne!(tone_a, moved_a, "phase must animate the ribbons");
+        assert_ne!(tone_a, tone_b);
+        assert_ne!(tone_b, tone_c);
+    }
 
     #[test]
     fn redraw_notifications_coalesce_until_delivered() {

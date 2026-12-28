@@ -510,6 +510,9 @@ export component AppWindow inherits Window {
     in-out property <string> audio-file: "";
     in-out property <[string]> audio-input-options: ["System default (auto)"];
     in-out property <int> selected-audio-input: 0;
+    in-out property <string> visualizer-ribbon-a: "";
+    in-out property <string> visualizer-ribbon-b: "";
+    in-out property <string> visualizer-ribbon-c: "";
     in-out property <string> connected-id: "";
     in-out property <string> connected-address: "";
     in-out property <string> connecting-target: "";
@@ -527,6 +530,10 @@ export component AppWindow inherits Window {
     in-out property <bool> show-logs: true;
     in-out property <int> selected-camera: 0;
     in-out property <[string]> camera-names: [];
+    in-out property <[string]> camera-facings: [];
+    in-out property <[string]> back-sensor-labels: [];
+    in-out property <[string]> front-sensor-labels: [];
+    in-out property <bool> has-front-camera: true;
     in-out property <bool> mirror: false;
     in-out property <bool> torch: false;
     in-out property <float> zoom: 1;
@@ -568,6 +575,7 @@ export component AppWindow inherits Window {
     callback auto-scan-changed(bool);
     callback audio-mute-changed(bool);
     callback audio-input-changed(int);
+    callback audio-spectrum-tick();
     callback copy-diagnostics();
     callback about-requested();
     callback about-closed();
@@ -584,6 +592,11 @@ export component AppWindow inherits Window {
             root.blink = !root.blink;
             root.stats-tick();
         }
+    }
+    Timer {
+        interval: 33ms;
+        running: root.streaming && root.audio-enabled && root.settings-visible;
+        triggered => { root.audio-spectrum-tick(); }
     }
 
     init => {
@@ -1250,9 +1263,16 @@ export component AppWindow inherits Window {
         audio-file <=> root.audio-file;
         audio-input-options: root.audio-input-options;
         selected-audio-input <=> root.selected-audio-input;
+        visualizer-ribbon-a: root.visualizer-ribbon-a;
+        visualizer-ribbon-b: root.visualizer-ribbon-b;
+        visualizer-ribbon-c: root.visualizer-ribbon-c;
         vcam-name: root.vcam-name;
         selected-vcam-format <=> root.selected-vcam-format;
         camera-names: root.camera-names;
+        camera-facings: root.camera-facings;
+        back-sensor-labels: root.back-sensor-labels;
+        front-sensor-labels: root.front-sensor-labels;
+        has-front-camera: root.has-front-camera;
         selected-camera <=> root.selected-camera;
         torch-on: root.torch;
         connected: root.streaming;

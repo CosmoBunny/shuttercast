@@ -609,7 +609,8 @@ component CameraPage inherits Rectangle {
     in property <bool> active: false;
     in property <[string]> camera-names: ["Back camera", "Front camera"];
     in property <[string]> camera-facings: ["back", "front"];
-    in property <bool> has-wide: false;
+    in property <[string]> back-sensor-labels: [];
+    in property <[string]> front-sensor-labels: [];
     in-out property <int> selected-camera: 0;
     in-out property <int> open-menu: -1;
     in-out property <string> vcam-name: "v4l2loopback";
@@ -621,6 +622,8 @@ component CameraPage inherits Rectangle {
     in-out property <int> light-strip-count: 3;
     in-out property <int> light-interval-sec: 18;
     in property <bool> torch-on: false;
+    property <float> flashlight-row: 134.0 + root.back-sensor-labels.length * 32.0;
+    property <float> flashlight-line-y: root.flashlight-row + 11.9;
     callback camera-changed(int);
     callback light-mode-changed(int);
     callback strip-width-changed(int);
@@ -736,8 +739,8 @@ component CameraPage inherits Rectangle {
                 border-radius: 7px;
                 background: #ffffff;
             }
-            if root.has-wide: Rectangle {
-                x: 22px; y: 148px;
+            for label[i] in root.back-sensor-labels: Rectangle {
+                x: 22px; y: 148px + i * 42px;
                 width: 28px; height: 28px;
                 border-radius: 14px;
                 background: #0a0a0c;
@@ -758,6 +761,15 @@ component CameraPage inherits Rectangle {
                 background: #0a0a0c;
                 border-width: 1px;
                 border-color: #3a3d45;
+            }
+            for label[i] in root.front-sensor-labels: Rectangle {
+                x: 62px - i * 22px;
+                y: 28px;
+                width: 14px; height: 14px;
+                border-radius: 7px;
+                background: #0a0a0c;
+                border-width: 2px;
+                border-color: #ffffff;
             }
         }
 
@@ -878,9 +890,18 @@ component CameraPage inherits Rectangle {
             font-weight: 400;
             opacity: root.text-alpha;
         }
+        for label[i] in root.back-sensor-labels: Text {
+            x: 28px;
+            y: 106px + i * 32px;
+            text: label;
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 18px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
 
-        // Flashlight dot C=(379,158), r=7, outer circle R=2r=14, angle 240deg:
-        //   K=(372,145.876), E=(375.5,151.938); E->K has length r, normal to dot.
+        // Flashlight leader follows the label when extra sensors push it down.
         Path {
             x: 0px; y: 0px;
             width: parent.width; height: parent.height;
@@ -891,14 +912,14 @@ component CameraPage inherits Rectangle {
             stroke-line-cap: round;
             stroke-line-join: round;
             opacity: root.glow-alpha;
-            MoveTo { x: 375.5; y: 151.938; }
+            MoveTo { x: 372.0; y: 158.0; }
             LineTo {
-                x: 375.5 + (372 - 375.5) * min(1, root.draw-progress / 0.4);
-                y: 151.938 + (145.876 - 151.938) * min(1, root.draw-progress / 0.4);
+                x: 372.0 + (330.0 - 372.0) * min(1, root.draw-progress / 0.4);
+                y: 158.0 + (root.flashlight-line-y - 158.0) * min(1, root.draw-progress / 0.4);
             }
             LineTo {
-                x: 372 + (180 - 372) * max(0, (root.draw-progress - 0.4) / 0.6);
-                y: 145.876;
+                x: 330.0 + (180.0 - 330.0) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: root.flashlight-line-y;
             }
         }
         Path {
@@ -910,42 +931,20 @@ component CameraPage inherits Rectangle {
             stroke-width: 2px;
             stroke-line-cap: round;
             stroke-line-join: round;
-            MoveTo { x: 375.5; y: 151.938; }
+            MoveTo { x: 372.0; y: 158.0; }
             LineTo {
-                x: 375.5 + (372 - 375.5) * min(1, root.draw-progress / 0.4);
-                y: 151.938 + (145.876 - 151.938) * min(1, root.draw-progress / 0.4);
+                x: 372.0 + (330.0 - 372.0) * min(1, root.draw-progress / 0.4);
+                y: 158.0 + (root.flashlight-line-y - 158.0) * min(1, root.draw-progress / 0.4);
             }
             LineTo {
-                x: 372 + (180 - 372) * max(0, (root.draw-progress - 0.4) / 0.6);
-                y: 145.876;
+                x: 330.0 + (180.0 - 330.0) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: root.flashlight-line-y;
             }
         }
         Text {
-            x: 28px; y: 134px;
+            x: 28px;
+            y: root.flashlight-row * 1px;
             text: "Flashlight";
-            color: #ffffff;
-            font-family: "Orbitron";
-            font-size: 22px;
-            font-weight: 400;
-            opacity: root.text-alpha;
-        }
-
-        if root.has-wide: Path {
-            x: 0px; y: 0px;
-            width: parent.width; height: parent.height;
-            viewbox-width: 703.413; viewbox-height: 467.0795;
-            fill: transparent;
-            stroke: #ffffff;
-            stroke-width: 2px;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-            MoveTo { x: 386; y: 157; }
-            LineTo { x: 386; y: 157 + (143 - 157) * min(1, root.draw-progress / 0.4); }
-            LineTo { x: 386 + (212 - 386) * max(0, (root.draw-progress - 0.4) / 0.6); y: 143; }
-        }
-        if root.has-wide: Text {
-            x: 28px; y: 130px;
-            text: "Wide Camera";
             color: #ffffff;
             font-family: "Orbitron";
             font-size: 22px;
@@ -1033,6 +1032,16 @@ component CameraPage inherits Rectangle {
             color: #ffffff;
             font-family: "Orbitron";
             font-size: 22px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
+        for label[i] in root.front-sensor-labels: Text {
+            x: 28px;
+            y: 92px + i * 24px;
+            text: label;
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 16px;
             font-weight: 400;
             opacity: root.text-alpha;
         }
@@ -1198,7 +1207,7 @@ component CameraPage inherits Rectangle {
     // ---- Back-camera flashlight: OFF / ON only, positioned below its label ----
     if root.active && !root.front-facing: Rectangle {
         x: 28px;
-        y: 176px;
+        y: (root.flashlight-row + 42.0) * 1px;
         width: 290px;
         height: 36px;
 
@@ -1212,10 +1221,10 @@ component CameraPage inherits Rectangle {
 
     // ---- Compact camera sensor selector (top-right, stacked pills) ----
     if root.active: Rectangle {
-        x: parent.width - self.width - 22px;
+        x: parent.width - self.width - 18px;
         y: 24px;
-        width: 112px;
-        height: 30px + root.camera-names.length * 32px;
+        width: 118px;
+        height: 34px + root.camera-names.length * 32px;
         border-radius: 9px;
         border-width: 1px;
         border-color: #3a3d45;
@@ -1250,9 +1259,10 @@ component CameraPage inherits Rectangle {
                 }
                 Text {
                     text: name;
+                    width: parent.width - 6px;
                     color: i == root.selected-camera ? #ffffff : #acadb3;
                     font-family: "Orbitron";
-                    font-size: 12px;
+                    font-size: 10px;
                     font-weight: 400;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -2035,8 +2045,9 @@ export component SettingsWindow inherits Rectangle {
     in-out property <string> version: "0.1.1";
     in-out property <[string]> camera-names: ["Back camera", "Front camera"];
     in-out property <[string]> camera-facings: ["back", "front"];
+    in-out property <[string]> back-sensor-labels: [];
+    in-out property <[string]> front-sensor-labels: [];
     in-out property <int> selected-camera: 0;
-    in-out property <bool> has-wide: false;
     in-out property <string> vcam-name: "v4l2loopback";
     in-out property <[string]> vcam-format-options: ["NV12", "YUYV"];
     in-out property <int> selected-vcam-format: 0;
@@ -2078,6 +2089,9 @@ export component SettingsWindow inherits Rectangle {
     in-out property <string> audio-file: "";
     in-out property <[string]> audio-input-options: ["System default (auto)"];
     in-out property <int> selected-audio-input: 0;
+    in-out property <string> visualizer-ribbon-a: "";
+    in-out property <string> visualizer-ribbon-b: "";
+    in-out property <string> visualizer-ribbon-c: "";
     in-out property <[string]> height-options: ["1080p", "960p", "900p", "720p", "600p", "576p", "540p", "480p", "288p", "240p", "144p"];
     in-out property <int> selected-height: 0;
     in-out property <[string]> width-options: ["1920p", "1440p"];
@@ -2450,7 +2464,8 @@ export component SettingsWindow inherits Rectangle {
                 active: true;
                 camera-names: root.camera-names;
                 camera-facings: root.camera-facings;
-                has-wide: root.has-wide;
+                back-sensor-labels: root.back-sensor-labels;
+                front-sensor-labels: root.front-sensor-labels;
                 selected-camera <=> root.selected-camera;
                 open-menu <=> root.open-menu;
                 vcam-name: root.vcam-name;
@@ -2482,6 +2497,9 @@ export component SettingsWindow inherits Rectangle {
                 height: parent.height;
                 input-options: root.audio-input-options;
                 selected-input <=> root.selected-audio-input;
+                ribbon-a: root.visualizer-ribbon-a;
+                ribbon-b: root.visualizer-ribbon-b;
+                ribbon-c: root.visualizer-ribbon-c;
                 input-changed(index) => { root.audio-input-changed(index); }
             }
         }

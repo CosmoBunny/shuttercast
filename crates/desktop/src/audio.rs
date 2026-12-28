@@ -19,6 +19,164 @@ pub const PLAYOUT_CAPACITY_FRAMES: usize = 12;
 /// Timestamp mismatch treated as loss rather than ordinary capture jitter.
 const GAP_TOLERANCE_US: i64 = 10_000;
 const STATS_INTERVAL: Duration = Duration::from_secs(2);
+/// Number of log-spaced spectrum bands exposed to the desktop visualizer.
+pub const SPECTRUM_BANDS: usize = 48;
+const SPECTRUM_FFT_SIZE: usize = 1024;
+const SPECTRUM_MIN_HZ: f64 = 50.0;
+const SPECTRUM_MAX_HZ: f64 = 16_000.0;
+
+/// Latest normalized spectrum snapshot (0..1 per band) shared with the UI.
+#[derive(Clone)]
+pub struct SpectrumShared {
+    levels: Arc<Mutex<Vec<f32>>>,
+}
+
+impl Default for SpectrumShared {
+    fn default() -> Self {
+        Self {
+            levels: Arc::new(Mutex::new(vec![0.0; SPECTRUM_BANDS])),
+        }
+    }
+}
+
+impl SpectrumShared {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn snapshot(&self) -> Vec<f32> {
+        self.levels.lock().unwrap().clone()
+    }
+
+    fn publish(&self, levels: &[f32]) {
+        self.levels.lock().unwrap().clone_from_slice(levels);
+    }
+}
+
+/// Lightweight 1024-point radix-2 FFT analyzer for the live microphone stream.
+struct SpectrumAnalyzer {
+    samples: Vec<f32>,
+    window: Vec<f32>,
+    window_sum: f32,
+    re: Vec<f32>,
+    im: Vec<f32>,
+    band_bins: Vec<(usize, usize)>,
+    levels: Vec<f32>,
+}
+
+impl SpectrumAnalyzer {
+    fn new() -> Self {
+        let n = SPECTRUM_FFT_SIZE;
+        let window: Vec<f32> = (0..n)
+            .map(|i| {
+                let phase = 2.0 * std::f32::consts::PI * i as f32 / (n - 1) as f32;
+                0.5 - 0.5 * phase.cos()
+            })
+            .collect();
+        let window_sum = window.iter().sum::<f32>();
+        let bin_hz = OPUS_SAMPLE_RATE as f64 / n as f64;
+        let mut band_bins = Vec::with_capacity(SPECTRUM_BANDS);
+        for band in 0..SPECTRUM_BANDS {
+            let f0 = SPECTRUM_MIN_HZ
+                * (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ).powf(band as f64 / SPECTRUM_BANDS as f64);
+            let f1 = SPECTRUM_MIN_HZ
+                * (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ)
+                    .powf((band + 1) as f64 / SPECTRUM_BANDS as f64);
+            let lo = ((f0 / bin_hz).floor() as usize).max(1);
+            let hi = ((f1 / bin_hz).ceil() as usize)
+                .max(lo)
+                .min(n / 2 - 1);
+            band_bins.push((lo, hi));
+        }
+        Self {
+            samples: vec![0.0; n],
+            window,
+            window_sum,
+            re: vec![0.0; n],
+            im: vec![0.0; n],
+            band_bins,
+            levels: vec![0.0; SPECTRUM_BANDS],
+        }
+    }
+
+    fn push_frame(&mut self, incoming: &[f32]) {
+        if incoming.is_empty() {
+            return;
+        }
+        let n = SPECTRUM_FFT_SIZE;
+        if incoming.len() >= n {
+            self.samples
+                .copy_from_slice(&incoming[incoming.len() - n..]);
+        } else {
+            let keep = n - incoming.len();
+            self.samples.copy_within(incoming.len()..n, 0);
+            self.samples[keep..].copy_from_slice(incoming);
+        }
+        for i in 0..n {
+            self.re[i] = self.samples[i] * self.window[i];
+            self.im[i] = 0.0;
+        }
+        fft_in_place(&mut self.re, &mut self.im);
+        let scale = 2.0 / self.window_sum.max(1e-6);
+        for (band, &(lo, hi)) in self.band_bins.iter().enumerate() {
+            let mut power = 0.0f32;
+            for bin in lo..=hi {
+                power += self.re[bin] * self.re[bin] + self.im[bin] * self.im[bin];
+            }
+            let count = (hi - lo + 1).max(1) as f32;
+            let amplitude = (power / count).sqrt() * scale;
+            let db = 20.0 * (amplitude.max(1e-6)).log10();
+            let target = ((db + 80.0) / 75.0).clamp(0.0, 1.0);
+            let previous = self.levels[band];
+            let factor = if target > previous { 0.65 } else { 0.18 };
+            self.levels[band] = previous + (target - previous) * factor;
+        }
+    }
+}
+
+fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let angle = -2.0 * std::f32::consts::PI / len as f32;
+        let wlen_re = angle.cos();
+        let wlen_im = angle.sin();
+        for start in (0..n).step_by(len) {
+            let mut w_re = 1.0f32;
+            let mut w_im = 0.0f32;
+            for k in 0..len / 2 {
+                let a = start + k;
+                let b = a + len / 2;
+                let v_re = re[b] * w_re - im[b] * w_im;
+                let v_im = re[b] * w_im + im[b] * w_re;
+                let u_re = re[a];
+                let u_im = im[a];
+                re[a] = u_re + v_re;
+                im[a] = u_im + v_im;
+                re[b] = u_re - v_re;
+                im[b] = u_im - v_im;
+                let next_re = w_re * wlen_re - w_im * wlen_im;
+                let next_im = w_re * wlen_im + w_im * wlen_re;
+                w_re = next_re;
+                w_im = next_im;
+            }
+        }
+        len <<= 1;
+    }
+}
 
 /// Bounded FIFO of decoded PCM frames with a one-time prebuffer gate.
 pub struct PcmQueue {
@@ -407,12 +565,18 @@ pub struct AudioInput {
 pub struct AudioHandle {
     thread: Option<JoinHandle<()>>,
     stats: Arc<Mutex<AudioStats>>,
+    spectrum: SpectrumShared,
 }
 
 impl AudioHandle {
     #[allow(dead_code)]
     pub fn stats(&self) -> AudioStats {
         self.stats.lock().unwrap().clone()
+    }
+
+    /// Latest normalized live spectrum bands from decoded PCM.
+    pub fn spectrum(&self) -> Vec<f32> {
+        self.spectrum.snapshot()
     }
 
     pub fn join(mut self) {
@@ -428,17 +592,20 @@ impl AudioHandle {
 pub fn spawn(input: AudioInput) -> AudioHandle {
     let stats = Arc::new(Mutex::new(AudioStats::default()));
     let thread_stats = stats.clone();
+    let spectrum = SpectrumShared::new();
+    let thread_spectrum = spectrum.clone();
     let thread = thread::Builder::new()
         .name("shuttercast-audio".into())
-        .spawn(move || run(input, thread_stats))
+        .spawn(move || run(input, thread_stats, thread_spectrum))
         .expect("the audio thread can be created");
     AudioHandle {
         thread: Some(thread),
         stats,
+        spectrum,
     }
 }
 
-fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>) {
+fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShared) {
     let AudioInput {
         mut audio,
         mut sink,
@@ -467,6 +634,7 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>) {
         }
     };
     let mut queue = PcmQueue::default();
+    let mut analyzer = SpectrumAnalyzer::new();
     let mut last_pts90: Option<u64> = None;
     let mut last_log = Instant::now();
     runtime.block_on(async {
@@ -486,7 +654,15 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>) {
             stats.lock().unwrap().record_packet(frame.data.len(), now);
             match decoder.push(&frame.data, pts_us) {
                 Ok(frames) => {
-                    let samples = play_frames(frames, now, &mut queue, sink.as_mut(), &stats);
+                    let samples = play_frames(
+                        frames,
+                        now,
+                        &mut queue,
+                        sink.as_mut(),
+                        &stats,
+                        &mut analyzer,
+                        &spectrum,
+                    );
                     stats.lock().unwrap().record_timing(pts_us, samples);
                 }
                 Err(err) => {
@@ -503,7 +679,15 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>) {
         }
         match decoder.flush() {
             Ok(frames) => {
-                play_frames(frames, Instant::now(), &mut queue, sink.as_mut(), &stats);
+                play_frames(
+                    frames,
+                    Instant::now(),
+                    &mut queue,
+                    sink.as_mut(),
+                    &stats,
+                    &mut analyzer,
+                    &spectrum,
+                );
             }
             Err(err) => {
                 tracing::warn!(%err, "cannot flush the audio decoder");
@@ -528,6 +712,8 @@ fn play_frames(
     queue: &mut PcmQueue,
     sink: &mut dyn AudioSink,
     stats: &Arc<Mutex<AudioStats>>,
+    analyzer: &mut SpectrumAnalyzer,
+    spectrum: &SpectrumShared,
 ) -> usize {
     let mut decoded_samples = 0usize;
     for frame in frames {
@@ -535,6 +721,8 @@ fn play_frames(
         if samples.is_empty() {
             continue;
         }
+        analyzer.push_frame(&samples);
+        spectrum.publish(&analyzer.levels);
         let len = samples.len();
         let dropped_before = queue.dropped_samples();
         let dropped = queue.push(samples, now);
@@ -831,6 +1019,55 @@ mod tests {
 
     fn pcm(id: f32, len: usize) -> Vec<f32> {
         vec![id; len]
+    }
+
+    #[test]
+    fn spectrum_analyzer_tracks_a_real_tone_and_decays_on_silence() {
+        let mut analyzer = SpectrumAnalyzer::new();
+        for _ in 0..12 {
+            for _ in 0..2 {
+                let mut frame = Vec::with_capacity(480);
+                for i in 0..480 {
+                    let phase =
+                        2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / OPUS_SAMPLE_RATE as f32;
+                    frame.push(0.5 * phase.sin());
+                }
+                analyzer.push_frame(&frame);
+            }
+        }
+        let peak = analyzer
+            .levels
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        assert!(
+            (20..=29).contains(&peak.0),
+            "1 kHz should land in the mid bands, peak was band {}",
+            peak.0
+        );
+        assert!(*peak.1 > 0.45, "tone should produce strong energy: {peak:?}");
+        let far_low = analyzer.levels[0];
+        let far_high = analyzer.levels[SPECTRUM_BANDS - 1];
+        assert!(far_low < *peak.1 * 0.4);
+        assert!(far_high < *peak.1 * 0.4);
+
+        for _ in 0..20 {
+            analyzer.push_frame(&vec![0.0; 960]);
+        }
+        assert!(
+            analyzer.levels.iter().cloned().fold(0.0, f32::max) < 0.05,
+            "silence should decay the analyzer"
+        );
+    }
+
+    #[test]
+    fn spectrum_analyzer_stays_quiet_for_silence() {
+        let mut analyzer = SpectrumAnalyzer::new();
+        for _ in 0..10 {
+            analyzer.push_frame(&vec![0.0; 960]);
+        }
+        assert!(analyzer.levels.iter().all(|level| *level == 0.0));
     }
 
     #[test]
