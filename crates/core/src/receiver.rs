@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -7,21 +7,22 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::PROTOCOL_VERSION;
 use crate::clock::monotonic_us;
 use crate::control::{
-    self, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong, RECORD_CONTROL,
-    RECORD_MEDIA, RecordReader, SenderStats, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom,
-    StartStream,
+    self, AudioState, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong,
+    RECORD_CONTROL, RECORD_MEDIA, RecordReader, SenderStats, SetAudioGain, SetAudioMute, SetCamera,
+    SetMirror, SetRotation, SetTorch, SetZoom, StartStream,
 };
 use crate::crypto::{self, DOMAIN_ECHO, DOMAIN_MEDIA, DOMAIN_PROBE, MediaKey};
 use crate::error::{Error, Result};
 use crate::packet::{
-    Depacketizer, FRAME_ID_MASK, Frame, HEADER_LEN, Header, Kind, MAX_USB_PAYLOAD, PROBE_SEQ_BIT,
+    Depacketizer, FRAME_ID_MASK, Frame, HEADER_LEN, Header, Kind, MAX_MEDIA_SEQ, MAX_USB_PAYLOAD,
+    PROBE_SEQ_BIT,
 };
 use crate::session::Transport;
 use crate::tls;
@@ -30,6 +31,9 @@ use crate::tls;
 /// frame draining backpressures the depacketizer. The 30 ms UDP reassembly
 /// budget is unchanged; overflow still resets and requests a keyframe.
 const FRAME_QUEUE: usize = 24;
+/// Bounded audio queue: 8 x 20 ms Opus frames = 160 ms. Overflow drops the
+/// oldest packet instead of blocking or backpressuring video.
+const AUDIO_QUEUE: usize = 8;
 /// UDP keeps the frozen 30 ms reassembly budget from the v2 specification.
 const ASSEMBLE_TIMEOUT_UDP: Duration = Duration::from_millis(30);
 /// USB bulk over `adb forward` serialises ~70-90 x 1231 B fragments for each
@@ -107,9 +111,126 @@ pub enum ReceiverEvent {
     StreamStarted { session_id: u32, encrypted: bool },
     StreamStopped(String),
     CameraState(CameraState),
+    AudioState(AudioState),
     SenderStats(SenderStats),
     Error { code: String, message: String },
     Disconnected(String),
+}
+
+#[derive(Clone, Copy, Default)]
+struct SeqCounters {
+    last_seq: Option<u32>,
+    received: u64,
+    lost: u64,
+    late: u64,
+}
+
+impl SeqCounters {
+    fn account(&mut self, seq: u32) {
+        self.received += 1;
+        match self.last_seq {
+            None => self.last_seq = Some(seq),
+            Some(last) => {
+                let delta = seq.wrapping_sub(last) & MAX_MEDIA_SEQ;
+                if delta == 0 || delta >= MAX_MEDIA_SEQ / 2 {
+                    self.late += 1;
+                } else {
+                    if delta > 1 {
+                        self.lost += u64::from(delta - 1);
+                    }
+                    self.last_seq = Some(seq);
+                }
+            }
+        }
+    }
+}
+
+struct AudioQueueInner {
+    frames: VecDeque<Frame>,
+    closed: bool,
+}
+
+struct AudioQueue {
+    inner: Arc<Mutex<AudioQueueInner>>,
+    notify: Arc<Notify>,
+    capacity: usize,
+    dropped: AtomicU64,
+}
+
+/// Consumer half of the bounded audio queue. Unlike `mpsc`, overflow on the
+/// producer side discards the oldest queued frame, keeping latency bounded.
+pub struct AudioReceiver {
+    inner: Arc<Mutex<AudioQueueInner>>,
+    notify: Arc<Notify>,
+}
+
+impl AudioQueue {
+    fn new(capacity: usize) -> (Self, AudioReceiver) {
+        let inner = Arc::new(Mutex::new(AudioQueueInner {
+            frames: VecDeque::with_capacity(capacity),
+            closed: false,
+        }));
+        let notify = Arc::new(Notify::new());
+        (
+            Self {
+                inner: inner.clone(),
+                notify: notify.clone(),
+                capacity,
+                dropped: AtomicU64::new(0),
+            },
+            AudioReceiver { inner, notify },
+        )
+    }
+
+    fn push(&self, frame: Frame) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.frames.len() >= self.capacity {
+            inner.frames.pop_front();
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        inner.frames.push_back(frame);
+        drop(inner);
+        self.notify.notify_one();
+    }
+
+    fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    fn close(&self) {
+        self.inner.lock().unwrap().closed = true;
+        self.notify.notify_one();
+    }
+}
+
+impl AudioReceiver {
+    pub async fn recv(&mut self) -> Option<Frame> {
+        loop {
+            let notified = self.notify.notified();
+            {
+                let mut inner = self.inner.lock().unwrap();
+                if let Some(frame) = inner.frames.pop_front() {
+                    return Some(frame);
+                }
+                if inner.closed {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    pub fn try_recv(&mut self) -> Option<Frame> {
+        self.inner.lock().unwrap().frames.pop_front()
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.lock().unwrap().frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -156,9 +277,13 @@ struct Keys {
 pub struct Receiver {
     commands: mpsc::UnboundedSender<Message>,
     frames: Option<mpsc::Receiver<Frame>>,
+    audio: Option<AudioReceiver>,
     events: Option<mpsc::UnboundedReceiver<ReceiverEvent>>,
     stats: Arc<Mutex<ReceiverStats>>,
+    seq_stats: Arc<Mutex<SeqCounters>>,
     depacketizer: Arc<Mutex<Depacketizer>>,
+    audio_depacketizer: Arc<Mutex<Depacketizer>>,
+    audio_queue: Arc<AudioQueue>,
     hello: Hello,
     /// Local UDP port (UDP transport) or peer USB bulk port (USB transport).
     media_port: u16,
@@ -323,6 +448,8 @@ impl Receiver {
 
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (frames_tx, frames_rx) = mpsc::channel(FRAME_QUEUE);
+        let (audio_queue, audio_rx) = AudioQueue::new(AUDIO_QUEUE);
+        let audio_queue = Arc::new(audio_queue);
         let (events, events_rx) = mpsc::unbounded_channel();
         let (closed, _closed_rx) = watch::channel(false);
         let stats = Arc::new(Mutex::new(ReceiverStats::default()));
@@ -365,15 +492,23 @@ impl Receiver {
             Transport::Udp => ASSEMBLE_TIMEOUT_UDP,
             Transport::Usb | Transport::Tcp => ASSEMBLE_TIMEOUT_USB_INITIAL,
         };
+        let seq_stats = Arc::new(Mutex::new(SeqCounters::default()));
         let depacketizer = Arc::new(Mutex::new(Depacketizer::with_max_payload(
+            assemble_timeout,
+            MAX_USB_PAYLOAD,
+        )));
+        let audio_depacketizer = Arc::new(Mutex::new(Depacketizer::with_max_payload(
             assemble_timeout,
             MAX_USB_PAYLOAD,
         )));
         let pipeline = Arc::new(Mutex::new(Pipeline::new(
             ready.session_id,
             keys.clone(),
+            seq_stats.clone(),
             depacketizer.clone(),
+            audio_depacketizer.clone(),
             frames_tx,
+            audio_queue.clone(),
             commands.clone(),
             stats.clone(),
             capture_sample.clone(),
@@ -424,9 +559,13 @@ impl Receiver {
         Ok(Self {
             commands,
             frames: Some(frames_rx),
+            audio: Some(audio_rx),
             events: Some(events_rx),
             stats,
+            seq_stats,
             depacketizer,
+            audio_depacketizer,
+            audio_queue,
             hello,
             media_port,
             closed,
@@ -445,6 +584,12 @@ impl Receiver {
 
     pub fn take_frames(&mut self) -> Option<mpsc::Receiver<Frame>> {
         self.frames.take()
+    }
+
+    /// Take the bounded audio frame queue (8 frames, oldest dropped on
+    /// overflow), routed independently from video.
+    pub fn take_audio(&mut self) -> Option<AudioReceiver> {
+        self.audio.take()
     }
 
     pub fn take_events(&mut self) -> Option<mpsc::UnboundedReceiver<ReceiverEvent>> {
@@ -481,14 +626,24 @@ impl Receiver {
         self.send(Message::SetRotation(SetRotation { quarter_turns }))
     }
 
+    pub fn set_audio_mute(&self, muted: bool) -> Result<()> {
+        self.send(Message::SetAudioMute(SetAudioMute { muted }))
+    }
+
+    pub fn set_audio_gain(&self, gain: f32) -> Result<()> {
+        self.send(Message::SetAudioGain(SetAudioGain { gain }))
+    }
+
     pub fn stats(&self) -> ReceiverStats {
         let rx = self.depacketizer.lock().unwrap().stats();
+        let arx = self.audio_depacketizer.lock().unwrap().stats();
+        let seq = *self.seq_stats.lock().unwrap();
         let mut stats = self.stats.lock().unwrap().clone();
-        stats.packets_received = rx.packets_received;
-        stats.packets_lost = rx.packets_lost;
-        stats.packets_late = rx.packets_late;
-        stats.frames_delivered = rx.frames_delivered;
-        stats.frames_dropped = rx.frames_dropped;
+        stats.packets_received = seq.received;
+        stats.packets_lost = seq.lost;
+        stats.packets_late = seq.late;
+        stats.frames_delivered = rx.frames_delivered + arx.frames_delivered;
+        stats.frames_dropped = rx.frames_dropped + arx.frames_dropped + self.audio_queue.dropped();
         stats
     }
 
@@ -505,6 +660,7 @@ impl Receiver {
     }
 
     pub fn close(&mut self) {
+        self.audio_queue.close();
         let _ = self.closed.send(true);
     }
 }
@@ -531,8 +687,11 @@ where
 struct Pipeline {
     session_id: u32,
     keys: Arc<Keys>,
+    seq_stats: Arc<Mutex<SeqCounters>>,
     depacketizer: Arc<Mutex<Depacketizer>>,
+    audio_depacketizer: Arc<Mutex<Depacketizer>>,
     frames: mpsc::Sender<Frame>,
+    audio_frames: Arc<AudioQueue>,
     commands: mpsc::UnboundedSender<Message>,
     stats: Arc<Mutex<ReceiverStats>>,
     capture_sample: Arc<Mutex<Option<(u64, u64)>>>,
@@ -558,6 +717,7 @@ struct Pipeline {
     clock_samples: u32,
     latency_us: u32,
     bytes_in_window: u64,
+    audio_bytes_in_window: u64,
     frames_in_window: u64,
     window_start: Instant,
     last_publish: Instant,
@@ -574,8 +734,11 @@ impl Pipeline {
     fn new(
         session_id: u32,
         keys: Arc<Keys>,
+        seq_stats: Arc<Mutex<SeqCounters>>,
         depacketizer: Arc<Mutex<Depacketizer>>,
+        audio_depacketizer: Arc<Mutex<Depacketizer>>,
         frames: mpsc::Sender<Frame>,
+        audio_frames: Arc<AudioQueue>,
         commands: mpsc::UnboundedSender<Message>,
         stats: Arc<Mutex<ReceiverStats>>,
         capture_sample: Arc<Mutex<Option<(u64, u64)>>>,
@@ -587,8 +750,11 @@ impl Pipeline {
         Self {
             session_id,
             keys,
+            seq_stats,
             depacketizer,
+            audio_depacketizer,
             frames,
+            audio_frames,
             commands,
             stats,
             capture_sample,
@@ -607,6 +773,7 @@ impl Pipeline {
             clock_samples: 0,
             latency_us: 0,
             bytes_in_window: 0,
+            audio_bytes_in_window: 0,
             frames_in_window: 0,
             window_start: now,
             last_publish: now,
@@ -633,7 +800,7 @@ impl Pipeline {
         }
         match header.kind {
             Kind::Probe => self.handle_probe(&header, &datagram[HEADER_LEN..]),
-            Kind::Video => {
+            Kind::Video | Kind::Audio => {
                 let epoch = self.keys.epoch.load(Ordering::Relaxed);
                 let Ok(plain_len) = self.keys.s2r.open_in_place_slice(
                     &raw13,
@@ -643,9 +810,13 @@ impl Pipeline {
                 ) else {
                     return;
                 };
-                self.handle_video(&header, &datagram[HEADER_LEN..HEADER_LEN + plain_len], now);
+                let payload = &datagram[HEADER_LEN..HEADER_LEN + plain_len];
+                match header.kind {
+                    Kind::Video => self.handle_video(&header, payload, now),
+                    Kind::Audio => self.handle_audio(&header, payload, now),
+                    _ => {}
+                }
             }
-            Kind::Audio => {}
         }
     }
 
@@ -660,7 +831,8 @@ impl Pipeline {
         let Ok(header) = Header::decode(&raw13) else {
             return;
         };
-        if header.session_id != self.session_id || header.kind != Kind::Video {
+        if header.session_id != self.session_id || !matches!(header.kind, Kind::Video | Kind::Audio)
+        {
             return;
         }
         let epoch = self.keys.epoch.load(Ordering::Relaxed);
@@ -677,11 +849,20 @@ impl Pipeline {
             self.media_scratch = scratch;
             return;
         };
-        self.handle_video(&header, &scratch[..plain_len], now);
+        match header.kind {
+            Kind::Video => self.handle_video(&header, &scratch[..plain_len], now),
+            Kind::Audio => self.handle_audio(&header, &scratch[..plain_len], now),
+            _ => {}
+        }
         self.media_scratch = scratch;
     }
 
+    fn account_media_seq(&self, seq: u32) {
+        self.seq_stats.lock().unwrap().account(seq);
+    }
+
     fn handle_video(&mut self, header: &Header, payload: &[u8], now: Instant) {
+        self.account_media_seq(header.seq);
         self.bytes_in_window += payload.len() as u64;
         if let Some((last_ts16, last_arrival)) = self.last_arrival {
             let transit = now.saturating_duration_since(last_arrival).as_micros() as f64;
@@ -700,7 +881,7 @@ impl Pipeline {
         // `request_keyframe` take `&mut self`, so they run after the guard drops.
         let (delivered, rejected, waiting_for_key) = {
             let mut depacketizer = self.depacketizer.lock().unwrap();
-            let mut frame = depacketizer.push(header, payload, now);
+            let mut frame = depacketizer.push_reassembled(header, payload, now);
             let delivered = frame.is_some();
             let mut rejected = false;
             if let Some(frame) = &mut frame {
@@ -734,6 +915,17 @@ impl Pipeline {
             self.request_keyframe();
         }
         self.poll_capture();
+        self.publish(now);
+    }
+
+    fn handle_audio(&mut self, header: &Header, payload: &[u8], now: Instant) {
+        self.account_media_seq(header.seq);
+        self.audio_bytes_in_window += payload.len() as u64;
+        let mut depacketizer = self.audio_depacketizer.lock().unwrap();
+        if let Some(frame) = depacketizer.push_reassembled(header, payload, now) {
+            self.audio_frames.push(frame);
+        }
+        drop(depacketizer);
         self.publish(now);
     }
 
@@ -903,6 +1095,7 @@ impl Pipeline {
         if timeout != self.assemble_timeout {
             self.assemble_timeout = timeout;
             self.depacketizer.lock().unwrap().set_timeout(timeout);
+            self.audio_depacketizer.lock().unwrap().set_timeout(timeout);
         }
     }
 
@@ -920,7 +1113,9 @@ impl Pipeline {
     }
 
     fn poll(&mut self, now: Instant) {
-        if self.depacketizer.lock().unwrap().poll(now) {
+        let video_timed_out = self.depacketizer.lock().unwrap().poll(now);
+        self.audio_depacketizer.lock().unwrap().poll(now);
+        if video_timed_out {
             self.request_keyframe();
         }
         self.poll_capture();
@@ -937,18 +1132,22 @@ impl Pipeline {
             .as_secs_f64()
             .max(1e-3);
         let rx = self.depacketizer.lock().unwrap().stats();
+        let arx = self.audio_depacketizer.lock().unwrap().stats();
+        let seq = *self.seq_stats.lock().unwrap();
         let mut stats = self.stats.lock().unwrap();
-        stats.packets_received = rx.packets_received;
-        stats.packets_lost = rx.packets_lost;
-        stats.packets_late = rx.packets_late;
-        stats.frames_delivered = rx.frames_delivered;
-        stats.frames_dropped = rx.frames_dropped;
+        stats.packets_received = seq.received;
+        stats.packets_lost = seq.lost;
+        stats.packets_late = seq.late;
+        stats.frames_delivered = rx.frames_delivered + arx.frames_delivered;
+        stats.frames_dropped = rx.frames_dropped + arx.frames_dropped + self.audio_frames.dropped();
         stats.jitter_us = self.jitter_us.max(0.0) as u32;
-        stats.bitrate_kbps = (self.bytes_in_window as f64 * 8.0 / 1000.0 / elapsed) as u32;
+        let bytes = self.bytes_in_window + self.audio_bytes_in_window;
+        stats.bitrate_kbps = (bytes as f64 * 8.0 / 1000.0 / elapsed) as u32;
         stats.fps = (self.frames_in_window as f64 / elapsed) as u32;
         drop(stats);
         self.update_latency();
         self.bytes_in_window = 0;
+        self.audio_bytes_in_window = 0;
         self.frames_in_window = 0;
         self.window_start = now;
     }
@@ -1212,6 +1411,9 @@ async fn run_control(
                         Ok(Message::CameraState(state)) => {
                             let _ = events.send(ReceiverEvent::CameraState(state));
                         }
+                        Ok(Message::AudioState(state)) => {
+                            let _ = events.send(ReceiverEvent::AudioState(state));
+                        }
                         Ok(Message::Stats(stats)) => {
                             if let Some(capture) = stats.capture_us {
                                 *capture_sample.lock().unwrap() = Some((capture, monotonic_us()));
@@ -1250,4 +1452,43 @@ async fn run_control(
     };
     let _ = events.send(ReceiverEvent::Disconnected(reason));
     let _ = closed_tx.send(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn audio_frame(id: u16) -> Frame {
+        Frame {
+            id,
+            ts16: id,
+            flags: crate::packet::FLAG_KEY,
+            data: vec![id as u8],
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_queue_overflow_drops_oldest_and_close_wakes_consumer() {
+        let (queue, mut receiver) = AudioQueue::new(4);
+        for id in 0..6 {
+            queue.push(audio_frame(id));
+        }
+        assert_eq!(queue.dropped(), 2);
+        assert_eq!(receiver.len(), 4);
+        for expected in 2..6 {
+            let frame = receiver.recv().await.unwrap();
+            assert_eq!(frame.id, expected);
+        }
+        assert!(receiver.try_recv().is_none());
+
+        let notify = receiver.notify.clone();
+        let waiter = tokio::spawn(async move {
+            let frame = receiver.recv().await;
+            (frame, notify)
+        });
+        tokio::task::yield_now().await;
+        queue.close();
+        let (frame, _) = waiter.await.unwrap();
+        assert!(frame.is_none());
+    }
 }

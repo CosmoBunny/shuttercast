@@ -396,6 +396,38 @@ mod tests {
     }
 
     #[test]
+    fn audio_packet_tampering_and_kind_swap_are_detected() {
+        let (sender, _) = derive_keys(&[29u8; 32]).unwrap();
+        let (receiver, _) = derive_keys(&[29u8; 32]).unwrap();
+        let raw = header(Kind::Audio, 0x2ABC, 77);
+        let mut payload = b"opus packet".to_vec();
+        sender.seal(&raw, &mut payload, DOMAIN_MEDIA, 3).unwrap();
+
+        let mut tampered = payload.clone();
+        tampered[0] ^= 0x80;
+        assert!(receiver.open(&raw, &mut tampered, DOMAIN_MEDIA, 3).is_err());
+
+        // Changing Audio (kind 1) to Video (kind 0) changes the AAD even
+        // though the nonce strips the kind bits.
+        let mut swapped_kind = raw;
+        swapped_kind[1] ^= 0x40;
+        let mut copy = payload.clone();
+        assert!(
+            receiver
+                .open(&swapped_kind, &mut copy, DOMAIN_MEDIA, 3)
+                .is_err()
+        );
+        let mut wrong_epoch = payload.clone();
+        assert!(
+            receiver
+                .open(&raw, &mut wrong_epoch, DOMAIN_MEDIA, 2)
+                .is_err()
+        );
+        receiver.open(&raw, &mut payload, DOMAIN_MEDIA, 3).unwrap();
+        assert_eq!(payload, b"opus packet");
+    }
+
+    #[test]
     fn rotating_codes_change_every_interval_and_accept_previous_slot() {
         let secret = b"private-phone-key";
         let a = rotating_code_at(secret, 300, 600);

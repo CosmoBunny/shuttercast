@@ -986,6 +986,7 @@ impl App {
                         app.log(format!("The phone reported {code}: {message}"));
                     }
                     ReceiverEvent::CameraState(state) => app.apply_camera_state(state),
+                    ReceiverEvent::AudioState(_) => {}
                     ReceiverEvent::SenderStats(_) | ReceiverEvent::StreamStarted { .. } => {}
                 }
             }

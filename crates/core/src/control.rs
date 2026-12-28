@@ -29,7 +29,10 @@ pub enum Message {
     SetZoom(SetZoom),
     SetMirror(SetMirror),
     SetRotation(SetRotation),
+    SetAudioMute(SetAudioMute),
+    SetAudioGain(SetAudioGain),
     CameraState(CameraState),
+    AudioState(AudioState),
     Stats(SenderStats),
     Error(ErrorMessage),
     Goodbye,
@@ -138,6 +141,22 @@ pub struct CameraState {
     pub mirror: bool,
     pub torch: bool,
     pub zoom: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAudioMute {
+    pub muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetAudioGain {
+    pub gain: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioState {
+    pub muted: bool,
+    pub gain: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,7 +316,12 @@ mod tests {
                     low_latency: true,
                     quality: Default::default(),
                 },
-                audio: None,
+                audio: Some(AudioConfig {
+                    codec: AudioCodec::Opus,
+                    sample_rate: 48_000,
+                    channels: 1,
+                    bitrate_kbps: 32,
+                }),
                 transport: Transport::Usb,
                 media_port: crate::MEDIA_PORT_USB,
             }),
@@ -331,12 +355,18 @@ mod tests {
             Message::SetZoom(SetZoom { factor: 2.0 }),
             Message::SetMirror(SetMirror { on: false }),
             Message::SetRotation(SetRotation { quarter_turns: 1 }),
+            Message::SetAudioMute(SetAudioMute { muted: true }),
+            Message::SetAudioGain(SetAudioGain { gain: 0.75 }),
             Message::CameraState(CameraState {
                 camera_id: "1".into(),
                 rotation: 270,
                 mirror: true,
                 torch: false,
                 zoom: 1.5,
+            }),
+            Message::AudioState(AudioState {
+                muted: false,
+                gain: 1.25,
             }),
             Message::Stats(SenderStats {
                 fps: 30,
