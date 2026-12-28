@@ -3,6 +3,7 @@ package app.shuttercast
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -81,6 +82,7 @@ class AudioCapture(private val context: Context) {
 
     @Volatile private var muted = false
     @Volatile private var gain = 1.0f
+    @Volatile private var preferredInputId: String = ""
     private val controlLock = Any()
     private var session: Session? = null
 
@@ -151,6 +153,27 @@ class AudioCapture(private val context: Context) {
         }
     }
 
+    /** Select a source from AudioInputCatalog; "" restores system default/auto. */
+    fun setPreferredInput(inputId: String) {
+        val normalized = inputId.trim()
+        preferredInputId = normalized
+        val device = if (normalized.isEmpty()) {
+            null
+        } else {
+            AudioInputCatalog.resolve(context, normalized).also { resolved ->
+                if (resolved == null) {
+                    Log.w(TAG, "AudioCapture: requested input $normalized is unavailable; falling back to default")
+                }
+            }
+        }
+        synchronized(controlLock) {
+            val record = synchronized(this) { session?.record }
+            if (record != null) {
+                applyPreferredDevice(record, device)
+            }
+        }
+    }
+
     private fun captureLoop(current: Session, bitrateKbps: Int) {
         var localRecord: AudioRecord? = null
         var localCodec: MediaCodec? = null
@@ -190,11 +213,12 @@ class AudioCapture(private val context: Context) {
                 return
             }
             if (!current.active) return
+            val routed = runCatching { localRecord.routedDevice }.getOrNull()
             Native.reportAudioCaptureState(true)
             Log.i(
                 TAG,
                 "AudioCapture: started 48 kHz mono PCM16 -> Opus ${bitrateKbps}kbps " +
-                    "codec=${localCodec.name}",
+                    "codec=${localCodec.name} routed=${routed?.id}/${routed?.productName}",
             )
             while (current.active) {
                 var filled = 0
@@ -317,7 +341,24 @@ class AudioCapture(private val context: Context) {
                     .setBufferSizeInBytes(bufferSize)
                     .build()
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                    Log.i(TAG, "AudioCapture: AudioRecord source=$source buffer=$bufferSize")
+                    val preferred = preferredInputId
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { id ->
+                            AudioInputCatalog.resolve(context, id).also { resolved ->
+                                if (resolved == null) {
+                                    Log.w(
+                                        TAG,
+                                        "AudioCapture: preferred input $id is unavailable; using default",
+                                    )
+                                }
+                            }
+                        }
+                    applyPreferredDevice(candidate, preferred)
+                    Log.i(
+                        TAG,
+                        "AudioCapture: AudioRecord source=$source buffer=$bufferSize " +
+                            "preferred=${preferred?.id}/${preferred?.productName}",
+                    )
                     return candidate
                 }
                 runCatching { candidate.release() }
@@ -327,6 +368,16 @@ class AudioCapture(private val context: Context) {
             }
         }
         return null
+    }
+
+    private fun applyPreferredDevice(record: AudioRecord, device: AudioDeviceInfo?): Boolean {
+        val applied = runCatching { record.setPreferredDevice(device) }.getOrElse { error ->
+            Log.w(TAG, "AudioCapture: setPreferredDevice failed", error)
+            false
+        }
+        val label = device?.let { "${it.id}/${it.productName}" } ?: "system default"
+        Log.i(TAG, "AudioCapture: preferred input=$label accepted=$applied")
+        return applied
     }
 
     private fun drainEncoder(codec: MediaCodec, info: MediaCodec.BufferInfo): Boolean {

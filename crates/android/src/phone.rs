@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use shuttercast_core::DEFAULT_PORT;
 use shuttercast_core::clock::monotonic_us;
-use shuttercast_core::control::{AudioState, CameraState};
+use shuttercast_core::control::{AudioInputInfo, AudioInputs, AudioState, CameraState};
 use shuttercast_core::crypto::DEFAULT_PAIRING_CODE_ROTATION_SECS;
 use shuttercast_core::sender::{ApprovalPolicy, ClientApproval, Sender, SenderConfig, SenderEvent};
 use shuttercast_core::session::{
@@ -236,6 +236,8 @@ struct Phone {
     stream: Mutex<Option<VideoConfig>>,
     audio_stream: Mutex<Option<AudioConfig>>,
     audio_state: Mutex<AudioState>,
+    audio_inputs: Mutex<Vec<AudioInputInfo>>,
+    selected_audio_input: Mutex<String>,
     camera_state: Mutex<CameraState>,
     identity: Mutex<Option<Identity>>,
     pairing_code: Mutex<String>,
@@ -267,6 +269,9 @@ static PENDING_UI: Mutex<Option<slint::Weak<AppWindow>>> = Mutex::new(None);
 /// Camera info can arrive from `MainActivity.onCreate` before `Native.start`
 /// initialises `PHONE` (G08). Keep the first snapshot until `phone()` runs.
 static INITIAL_CAMERAS: Mutex<Vec<CameraInfo>> = Mutex::new(Vec::new());
+/// Microphone input list enumerated from Android AudioManager before
+/// `Native.start` initialises `PHONE`.
+static INITIAL_AUDIO_INPUTS: Mutex<Vec<AudioInputInfo>> = Mutex::new(Vec::new());
 
 fn identity_at(dir: &std::path::Path) -> Identity {
     let path = dir.join("identity.pem");
@@ -291,6 +296,7 @@ fn phone(config: StartConfig) -> Arc<Phone> {
                 .build()
                 .expect("the tokio runtime can be created");
             let initial_cameras = std::mem::take(&mut *INITIAL_CAMERAS.lock().unwrap());
+            let initial_audio_inputs = std::mem::take(&mut *INITIAL_AUDIO_INPUTS.lock().unwrap());
             Arc::new(Phone {
                 identity: Mutex::new(Some(identity_at(&config.files_dir))),
                 clients: Arc::new(FileClients::load(config.files_dir.join("clients.txt"))),
@@ -313,6 +319,8 @@ fn phone(config: StartConfig) -> Arc<Phone> {
                     muted: false,
                     gain: 1.0,
                 }),
+                audio_inputs: Mutex::new(initial_audio_inputs),
+                selected_audio_input: Mutex::new(String::new()),
                 camera_state: Mutex::new(CameraState {
                     camera_id: String::new(),
                     rotation: 0,
@@ -611,6 +619,46 @@ pub fn report_audio_capture_state(active: bool) {
         phone.audio_error.lock().unwrap().take();
     }
     phone.update_audio_ui();
+}
+
+fn valid_audio_input_id(inputs: &[AudioInputInfo], input_id: &str) -> bool {
+    input_id.is_empty() || inputs.iter().any(|input| input.id == input_id)
+}
+
+/// Update the available microphone source list enumerated by Android
+/// `AudioManager.getDevices(GET_DEVICES_INPUTS)`. The list is advertised to
+/// the desktop after pairing and whenever a headset/USB device is plugged in.
+pub fn set_audio_inputs(inputs: Vec<AudioInputInfo>) {
+    let summary = inputs
+        .iter()
+        .map(|input| format!("{}:{}", input.id, input.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    log_to_logcat(
+        tracing::Level::INFO,
+        &format!("set_audio_inputs: {} inputs: {summary}", inputs.len()),
+    );
+    let Some(phone) = PHONE.get() else {
+        *INITIAL_AUDIO_INPUTS.lock().unwrap() = inputs;
+        return;
+    };
+    {
+        let mut stored = phone.audio_inputs.lock().unwrap();
+        if *stored == inputs {
+            return;
+        }
+        *stored = inputs;
+    }
+    let selected = phone.selected_audio_input.lock().unwrap().clone();
+    let reset_selection = {
+        let inputs = phone.audio_inputs.lock().unwrap();
+        !selected.is_empty() && !valid_audio_input_id(&inputs, &selected)
+    };
+    if reset_selection {
+        *phone.selected_audio_input.lock().unwrap() = String::new();
+        bridge::set_audio_input("");
+    }
+    phone.broadcast_audio_inputs();
 }
 
 pub fn set_codec_config(data: Vec<u8>) {
@@ -988,6 +1036,44 @@ impl Phone {
         }
     }
 
+    fn audio_inputs_snapshot(&self) -> AudioInputs {
+        AudioInputs {
+            inputs: self.audio_inputs.lock().unwrap().clone(),
+            selected: self.selected_audio_input.lock().unwrap().clone(),
+        }
+    }
+
+    fn broadcast_audio_inputs(&self) {
+        let state = self.audio_inputs_snapshot();
+        if let Some(sender) = self.sender.lock().unwrap().as_ref() {
+            sender.send_audio_inputs(state);
+        }
+    }
+
+    fn audio_input_selected(&self, input_id: String) {
+        let valid = valid_audio_input_id(&self.audio_inputs.lock().unwrap(), &input_id);
+        if !valid {
+            tracing::warn!(%input_id, "requested microphone source is not available");
+            self.broadcast_audio_inputs();
+            return;
+        }
+        {
+            let mut selected = self.selected_audio_input.lock().unwrap();
+            if *selected == input_id {
+                drop(selected);
+                self.broadcast_audio_inputs();
+                return;
+            }
+            *selected = input_id.clone();
+        }
+        log_to_logcat(
+            tracing::Level::INFO,
+            &format!("audio input selected: {input_id:?}"),
+        );
+        bridge::set_audio_input(&input_id);
+        self.broadcast_audio_inputs();
+    }
+
     fn refresh_clients(&self) {
         let items: Vec<ClientItem> = self
             .clients
@@ -1216,6 +1302,7 @@ impl Phone {
                         ui.set_client_name(client_name.into());
                         ui.set_status("Connected".into());
                     });
+                    self.broadcast_audio_inputs();
                 }
                 SenderEvent::ClientDisconnected => {
                     *self.stream.lock().unwrap() = None;
@@ -1288,10 +1375,12 @@ impl Phone {
                     if has_audio {
                         bridge::set_audio_mute(audio_state.muted);
                         bridge::set_audio_gain(audio_state.gain);
+                        bridge::set_audio_input(&self.selected_audio_input.lock().unwrap().clone());
                         if let Some(sender) = self.sender.lock().unwrap().as_ref() {
                             sender.send_audio_state(audio_state);
                         }
                     }
+                    self.broadcast_audio_inputs();
                     self.camera_state.lock().unwrap().camera_id = camera;
                     self.broadcast_state();
                     self.spawn_live_stats(generation);
@@ -1373,6 +1462,9 @@ impl Phone {
                             sender.send_audio_state(state);
                         }
                     }
+                }
+                SenderEvent::SetAudioInput(input_id) => {
+                    self.audio_input_selected(input_id);
                 }
             }
         }
@@ -1467,6 +1559,7 @@ impl Phone {
             if audio_bitrate > 0 {
                 bridge::set_audio_mute(audio_state.muted);
                 bridge::set_audio_gain(audio_state.gain);
+                bridge::set_audio_input(&self.selected_audio_input.lock().unwrap().clone());
             }
         }
     }
@@ -1744,6 +1837,26 @@ mod tests {
             initial_audio_stats(&audio, true),
             "Audio Opus · 48 kHz mono · 32 kbps · muted"
         );
+    }
+
+    #[test]
+    fn audio_input_ids_allow_auto_and_known_sources_only() {
+        let inputs = vec![
+            AudioInputInfo {
+                id: "11".into(),
+                name: "Phone microphone".into(),
+                kind: "builtin_mic".into(),
+            },
+            AudioInputInfo {
+                id: "12".into(),
+                name: "USB audio".into(),
+                kind: "usb".into(),
+            },
+        ];
+        assert!(valid_audio_input_id(&inputs, ""));
+        assert!(valid_audio_input_id(&inputs, "11"));
+        assert!(valid_audio_input_id(&inputs, "12"));
+        assert!(!valid_audio_input_id(&inputs, "99"));
     }
 
     #[test]

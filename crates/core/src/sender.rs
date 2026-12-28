@@ -19,9 +19,10 @@ use crate::MEDIA_PORT_USB;
 use crate::PROTOCOL_VERSION;
 use crate::clock::monotonic_us;
 use crate::control::{
-    self, AudioState, CameraState, ErrorMessage, Feedback, Hello, Message, PairRequest, PairResult,
-    Ping, Pong, RECORD_MEDIA, RecordReader, SenderStats, SetAudioGain, SetAudioMute, SetCamera,
-    SetMirror, SetRotation, SetTorch, SetZoom, StartStream, StreamReady, StreamStopped,
+    self, AudioInputs, AudioState, CameraState, ErrorMessage, Feedback, Hello, Message,
+    PairRequest, PairResult, Ping, Pong, RECORD_MEDIA, RecordReader, SenderStats, SetAudioGain,
+    SetAudioInput, SetAudioMute, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom, StartStream,
+    StreamReady, StreamStopped,
 };
 use crate::crypto::{self, DOMAIN_ECHO, DOMAIN_MEDIA, DOMAIN_PROBE, MediaKey};
 use crate::discovery::Advertiser;
@@ -131,6 +132,7 @@ pub enum SenderEvent {
     SetRotation(u8),
     SetAudioMute(bool),
     SetAudioGain(f32),
+    SetAudioInput(String),
 }
 
 struct MediaFrame {
@@ -507,6 +509,12 @@ impl Sender {
     /// Push the current mute/gain state to the connected receiver.
     pub fn send_audio_state(&self, state: AudioState) -> bool {
         self.shared.send_to_receiver(Message::AudioState(state))
+    }
+
+    /// Push the available microphone sources and current selection to the
+    /// connected receiver.
+    pub fn send_audio_inputs(&self, state: AudioInputs) -> bool {
+        self.shared.send_to_receiver(Message::AudioInputs(state))
     }
 
     pub fn push_video(
@@ -897,6 +905,9 @@ async fn handle(
             let state = shared.update_audio_state(|state| state.muted = muted);
             shared.emit(SenderEvent::SetAudioMute(muted));
             shared.send_to_receiver(Message::AudioState(state));
+        }
+        Message::SetAudioInput(SetAudioInput { input_id }) => {
+            shared.emit(SenderEvent::SetAudioInput(input_id))
         }
         Message::SetAudioGain(SetAudioGain { gain }) => {
             if !gain.is_finite() || gain < 0.0 {

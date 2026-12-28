@@ -31,8 +31,10 @@ pub enum Message {
     SetRotation(SetRotation),
     SetAudioMute(SetAudioMute),
     SetAudioGain(SetAudioGain),
+    SetAudioInput(SetAudioInput),
     CameraState(CameraState),
     AudioState(AudioState),
+    AudioInputs(AudioInputs),
     Stats(SenderStats),
     Error(ErrorMessage),
     Goodbye,
@@ -157,6 +159,31 @@ pub struct SetAudioGain {
 pub struct AudioState {
     pub muted: bool,
     pub gain: f32,
+}
+
+/// One microphone source reported by the phone. `id` is an opaque Android
+/// `AudioDeviceInfo.id`; an empty id means the system default/automatic route.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioInputInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+/// Phone -> desktop: every currently available microphone source plus the
+/// currently selected source id (`""` = system default / auto).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioInputs {
+    pub inputs: Vec<AudioInputInfo>,
+    #[serde(default)]
+    pub selected: String,
+}
+
+/// Desktop -> phone: select a source id, or `""` for system default / auto.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAudioInput {
+    pub input_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +384,9 @@ mod tests {
             Message::SetRotation(SetRotation { quarter_turns: 1 }),
             Message::SetAudioMute(SetAudioMute { muted: true }),
             Message::SetAudioGain(SetAudioGain { gain: 0.75 }),
+            Message::SetAudioInput(SetAudioInput {
+                input_id: "12".into(),
+            }),
             Message::CameraState(CameraState {
                 camera_id: "1".into(),
                 rotation: 270,
@@ -367,6 +397,21 @@ mod tests {
             Message::AudioState(AudioState {
                 muted: false,
                 gain: 1.25,
+            }),
+            Message::AudioInputs(AudioInputs {
+                inputs: vec![
+                    AudioInputInfo {
+                        id: "11".into(),
+                        name: "Phone microphone".into(),
+                        kind: "builtin_mic".into(),
+                    },
+                    AudioInputInfo {
+                        id: "12".into(),
+                        name: "Bluetooth headset".into(),
+                        kind: "bluetooth".into(),
+                    },
+                ],
+                selected: "12".into(),
             }),
             Message::Stats(SenderStats {
                 fps: 30,
@@ -417,6 +462,37 @@ mod tests {
         };
         let bytes = encode(&Message::Stats(stats.clone())).unwrap();
         assert_eq!(decode(&bytes).unwrap(), Message::Stats(stats));
+    }
+
+    #[test]
+    fn audio_inputs_messages_round_trip_default_and_explicit_source() {
+        for state in [
+            AudioInputs {
+                inputs: vec![AudioInputInfo {
+                    id: "7".into(),
+                    name: "Phone microphone".into(),
+                    kind: "builtin_mic".into(),
+                }],
+                selected: String::new(),
+            },
+            AudioInputs {
+                inputs: vec![AudioInputInfo {
+                    id: "9".into(),
+                    name: "Bluetooth headset".into(),
+                    kind: "bluetooth".into(),
+                }],
+                selected: "9".into(),
+            },
+        ] {
+            let message = Message::AudioInputs(state);
+            assert_eq!(decode(&encode(&message).unwrap()).unwrap(), message);
+        }
+        for input_id in ["", "12"] {
+            let message = Message::SetAudioInput(SetAudioInput {
+                input_id: input_id.into(),
+            });
+            assert_eq!(decode(&encode(&message).unwrap()).unwrap(), message);
+        }
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use shuttercast_core::PROTOCOL_VERSION;
 use shuttercast_core::control::{
-    self, AudioState, CameraState, Feedback, Hello, Message, PairRequest, PairResult, RecordReader,
-    StartStream, StreamReady, write_message,
+    self, AudioInputInfo, AudioInputs, AudioState, CameraState, Feedback, Hello, Message,
+    PairRequest, PairResult, RecordReader, StartStream, StreamReady, write_message,
 };
 use shuttercast_core::crypto::{self, DOMAIN_MEDIA, MediaKey};
 use shuttercast_core::packet::{
@@ -1954,6 +1954,76 @@ async fn audio_mute_gain_and_state_round_trip() {
             muted: false,
             gain: 1.25,
         })
+    );
+    receiver.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn audio_input_list_and_selection_round_trip() {
+    let mut sender = start_audio_sender(
+        Identity::generate("Shuttercast Test").unwrap(),
+        ApprovalPolicy::Auto,
+    )
+    .await;
+    let mut sender_events = sender.take_events().unwrap();
+    let mut receiver = Receiver::connect(
+        receiver_config(Arc::new(MemoryTrustStore::default())),
+        ConnectOptions {
+            audio: Some(audio_config(32)),
+            ..options(sender.local_addr(), Transport::Udp, None)
+        },
+        |_, _| PairingDecision::Accept,
+    )
+    .await
+    .unwrap();
+    let mut receiver_events = receiver.take_events().unwrap();
+    wait_receiver_event(&mut receiver_events, |event| {
+        matches!(event, ReceiverEvent::StreamStarted { .. })
+    })
+    .await;
+    assert!(matches!(
+        next_event(&mut sender_events).await,
+        SenderEvent::ClientConnected { .. }
+    ));
+    assert!(matches!(
+        next_event(&mut sender_events).await,
+        SenderEvent::StreamStarted(_, Some(_))
+    ));
+
+    let state = AudioInputs {
+        inputs: vec![
+            AudioInputInfo {
+                id: "11".into(),
+                name: "Phone microphone".into(),
+                kind: "builtin_mic".into(),
+            },
+            AudioInputInfo {
+                id: "12".into(),
+                name: "USB audio".into(),
+                kind: "usb".into(),
+            },
+        ],
+        selected: "11".into(),
+    };
+    assert!(sender.send_audio_inputs(state.clone()));
+    assert_eq!(
+        wait_receiver_event(&mut receiver_events, |event| {
+            matches!(event, ReceiverEvent::AudioInputs(_))
+        })
+        .await,
+        ReceiverEvent::AudioInputs(state)
+    );
+
+    receiver.set_audio_input("12").unwrap();
+    assert_eq!(
+        next_event(&mut sender_events).await,
+        SenderEvent::SetAudioInput("12".into())
+    );
+
+    receiver.set_audio_input("").unwrap();
+    assert_eq!(
+        next_event(&mut sender_events).await,
+        SenderEvent::SetAudioInput(String::new())
     );
     receiver.close();
 }

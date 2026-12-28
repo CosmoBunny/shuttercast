@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -17,6 +20,8 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -28,6 +33,16 @@ class MainActivity : NativeActivity() {
     @Volatile
     private var advertisedAddress: String? = null
     private var audioPermissionKnown = false
+    private var audioManager: AudioManager? = null
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshAudioInputs()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshAudioInputs()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +65,14 @@ class MainActivity : NativeActivity() {
         // advertises all device cameras (iQOO IDs 0, 1, 3).
         Log.i("Shuttercast", "MainActivity.onCreate calling Native.setCameraInfo/start")
         Native.setCameraInfo(cameraInfo())
+        refreshAudioInputs()
+        audioManager = getSystemService(AudioManager::class.java)
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                Handler(Looper.getMainLooper()),
+            )
+        }.onFailure { Log.w("Shuttercast", "cannot observe audio devices", it) }
         val hasMic = packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
         val hasOpus = AudioCapture.hasOpusEncoder()
         val audioGranted = hasAudioPermission()
@@ -121,6 +144,7 @@ class MainActivity : NativeActivity() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             Native.setCameraInfo(cameraInfo())
         }
+        refreshAudioInputs()
         val audioGranted = hasAudioPermission()
         if (audioGranted) {
             audioPermissionKnown = true
@@ -159,6 +183,12 @@ class MainActivity : NativeActivity() {
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun refreshAudioInputs() {
+        val inputs = AudioInputCatalog.encode(applicationContext)
+        Log.i("Shuttercast", "audio inputs: ${inputs.joinToString { it.substringBefore('|') }}")
+        Native.setAudioInputs(inputs)
+    }
+
     private fun permissionGranted(
         permissions: Array<out String>,
         grantResults: IntArray,
@@ -169,6 +199,9 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
+            .onFailure { Log.w("Shuttercast", "cannot unregister audio device callback", it) }
+        audioManager = null
         val manager = getSystemService(ConnectivityManager::class.java)
         networkCallbacks.forEach { callback ->
             runCatching { manager?.unregisterNetworkCallback(callback) }

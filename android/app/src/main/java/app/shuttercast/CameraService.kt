@@ -126,6 +126,7 @@ class CameraService : Service() {
         audioCapture = AudioCapture(applicationContext).also {
             it.setMuted(Commands.audioMuted)
             it.setGain(Commands.audioGain)
+            it.setPreferredInput(Commands.audioInputId)
         }
     }
 
@@ -361,6 +362,7 @@ class CameraService : Service() {
         if (config.audioBitrateKbps > 0) {
             audioCapture.setMuted(Commands.audioMuted)
             audioCapture.setGain(Commands.audioGain)
+            audioCapture.setPreferredInput(Commands.audioInputId)
             audioCapture.start(config.audioBitrateKbps)
         }
         workerHandler.post {
@@ -906,6 +908,12 @@ class CameraService : Service() {
     fun setAudioGain(gain: Float) {
         if (::audioCapture.isInitialized) {
             audioCapture.setGain(gain)
+        }
+    }
+
+    fun setAudioInput(inputId: String) {
+        if (::audioCapture.isInitialized) {
+            audioCapture.setPreferredInput(inputId)
         }
     }
 }

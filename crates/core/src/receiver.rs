@@ -14,9 +14,9 @@ use tokio_rustls::client::TlsStream;
 use crate::PROTOCOL_VERSION;
 use crate::clock::monotonic_us;
 use crate::control::{
-    self, AudioState, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong,
-    RECORD_CONTROL, RECORD_MEDIA, RecordReader, SenderStats, SetAudioGain, SetAudioMute, SetCamera,
-    SetMirror, SetRotation, SetTorch, SetZoom, StartStream,
+    self, AudioInputs, AudioState, CameraState, Feedback, Hello, Message, PairRequest, Ping, Pong,
+    RECORD_CONTROL, RECORD_MEDIA, RecordReader, SenderStats, SetAudioGain, SetAudioInput,
+    SetAudioMute, SetCamera, SetMirror, SetRotation, SetTorch, SetZoom, StartStream,
 };
 use crate::crypto::{self, DOMAIN_ECHO, DOMAIN_MEDIA, DOMAIN_PROBE, MediaKey};
 use crate::error::{Error, Result};
@@ -112,6 +112,7 @@ pub enum ReceiverEvent {
     StreamStopped(String),
     CameraState(CameraState),
     AudioState(AudioState),
+    AudioInputs(AudioInputs),
     SenderStats(SenderStats),
     Error { code: String, message: String },
     Disconnected(String),
@@ -380,28 +381,35 @@ impl Receiver {
             code: pair_code,
         };
         control::write_message(&mut writer, &Message::PairRequest(request)).await?;
-        match read_message(&mut records, &mut reader, APPROVAL_TIMEOUT).await? {
-            Message::PairResult(result) if result.approved => {
-                if pin_after_approval {
-                    config
-                        .trust
-                        .pin_with_name(&hello.device_id, &hello.device_name, fingerprint);
+        let mut initial_audio_inputs: Option<AudioInputs> = None;
+        loop {
+            match read_message(&mut records, &mut reader, APPROVAL_TIMEOUT).await? {
+                Message::PairResult(result) if result.approved => {
+                    if pin_after_approval {
+                        config.trust.pin_with_name(
+                            &hello.device_id,
+                            &hello.device_name,
+                            fingerprint,
+                        );
+                    }
+                    break;
                 }
-            }
-            Message::PairResult(result) => {
-                return Err(Error::PairingRejected(
-                    result
-                        .reason
-                        .unwrap_or_else(|| "declined by the phone".into()),
-                ));
-            }
-            Message::Error(err) => {
-                return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
-            }
-            other => {
-                return Err(Error::Protocol(format!(
-                    "expected pair_result, got {other:?}"
-                )));
+                Message::PairResult(result) => {
+                    return Err(Error::PairingRejected(
+                        result
+                            .reason
+                            .unwrap_or_else(|| "declined by the phone".into()),
+                    ));
+                }
+                Message::AudioInputs(inputs) => initial_audio_inputs = Some(inputs),
+                Message::Error(err) => {
+                    return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
+                }
+                other => {
+                    return Err(Error::Protocol(format!(
+                        "expected pair_result, got {other:?}"
+                    )));
+                }
             }
         }
 
@@ -429,15 +437,18 @@ impl Receiver {
             media_port,
         };
         control::write_message(&mut writer, &Message::StartStream(start)).await?;
-        let ready = match read_message(&mut records, &mut reader, timeout).await? {
-            Message::StreamReady(ready) => ready,
-            Message::Error(err) => {
-                return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
-            }
-            other => {
-                return Err(Error::Protocol(format!(
-                    "expected stream_ready, got {other:?}"
-                )));
+        let ready = loop {
+            match read_message(&mut records, &mut reader, timeout).await? {
+                Message::StreamReady(ready) => break ready,
+                Message::AudioInputs(inputs) => initial_audio_inputs = Some(inputs),
+                Message::Error(err) => {
+                    return Err(Error::Protocol(format!("{}: {}", err.code, err.message)));
+                }
+                other => {
+                    return Err(Error::Protocol(format!(
+                        "expected stream_ready, got {other:?}"
+                    )));
+                }
             }
         };
         if !ready.encrypted {
@@ -469,6 +480,9 @@ impl Receiver {
             session_id: ready.session_id,
             encrypted: ready.encrypted,
         });
+        if let Some(inputs) = initial_audio_inputs {
+            let _ = events.send(ReceiverEvent::AudioInputs(inputs));
+        }
 
         tokio::spawn(run_writer(
             writer,
@@ -632,6 +646,13 @@ impl Receiver {
 
     pub fn set_audio_gain(&self, gain: f32) -> Result<()> {
         self.send(Message::SetAudioGain(SetAudioGain { gain }))
+    }
+
+    /// Select a microphone source on the phone (`""` = system default / auto).
+    pub fn set_audio_input(&self, input_id: impl Into<String>) -> Result<()> {
+        self.send(Message::SetAudioInput(SetAudioInput {
+            input_id: input_id.into(),
+        }))
     }
 
     pub fn stats(&self) -> ReceiverStats {
@@ -1413,6 +1434,9 @@ async fn run_control(
                         }
                         Ok(Message::AudioState(state)) => {
                             let _ = events.send(ReceiverEvent::AudioState(state));
+                        }
+                        Ok(Message::AudioInputs(inputs)) => {
+                            let _ = events.send(ReceiverEvent::AudioInputs(inputs));
                         }
                         Ok(Message::Stats(stats)) => {
                             if let Some(capture) = stats.capture_us {

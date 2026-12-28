@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use shuttercast_codec::Codec;
-use shuttercast_core::control::CameraState;
+use shuttercast_core::control::{AudioInputInfo, AudioInputs, CameraState};
 use shuttercast_core::discovery::{Browser, DiscoveredDevice};
 use shuttercast_core::receiver::{
     ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent, ReceiverStats,
@@ -206,6 +206,26 @@ fn audio_monitor_index(mode: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn audio_input_options(inputs: &[AudioInputInfo]) -> Vec<SharedString> {
+    let mut options = vec![SharedString::from("System default (auto)")];
+    options.extend(
+        inputs
+            .iter()
+            .map(|input| SharedString::from(input.name.as_str())),
+    );
+    options
+}
+
+fn audio_input_index(inputs: &[AudioInputInfo], selected: &str) -> i32 {
+    if selected.is_empty() {
+        return 0;
+    }
+    inputs
+        .iter()
+        .position(|input| input.id == selected)
+        .map_or(0, |index| (index + 1) as i32)
+}
+
 fn bitrate_labels() -> Vec<SharedString> {
     BITRATES
         .iter()
@@ -300,6 +320,7 @@ pub struct App {
     forget: Mutex<Option<String>>,
     last_zoom: Mutex<Instant>,
     camera_index: std::sync::atomic::AtomicUsize,
+    audio_inputs: Mutex<AudioInputs>,
 }
 
 fn format_details(stats: &ReceiverStats, hardware_decode: bool, gpu_active: bool) -> String {
@@ -461,6 +482,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         forget: Mutex::new(None),
         last_zoom: Mutex::new(Instant::now() - Duration::from_secs(1)),
         camera_index: std::sync::atomic::AtomicUsize::new(0),
+        audio_inputs: Mutex::new(AudioInputs {
+            inputs: Vec::new(),
+            selected: String::new(),
+        }),
     });
 
     gpu_preview::install_preview_notifier(
@@ -495,6 +520,8 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.set_audio_monitor_options(ModelRc::new(VecModel::from(audio_monitor_labels())));
     ui.set_selected_audio_monitor(audio_monitor_index(&config.audio_monitor) as i32);
     ui.set_audio_file(config.audio_file.clone().into());
+    ui.set_audio_input_options(ModelRc::new(VecModel::from(audio_input_options(&[]))));
+    ui.set_selected_audio_input(0);
     ui.set_mirror(config.mirror);
     ui.set_auto_connect(config.auto_connect);
     ui.set_auto_scan(config.auto_scan);
@@ -635,6 +662,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_audio_mute_changed({
         let app = app.clone();
         move |muted| app.audio_mute_changed(muted)
+    });
+    ui.on_audio_input_changed({
+        let app = app.clone();
+        move |index| app.audio_input_changed(index)
     });
     ui.on_settings_requested({
         let app = app.clone();
@@ -979,6 +1010,7 @@ impl App {
         self.set(move |ui| {
             ui.set_connecting(true);
             ui.set_connecting_target(target_ui);
+            ui.set_signal_bars(0);
             ui.set_status("Connecting…".into());
         });
         self.log(format!("Connecting to {target}"));
@@ -1203,6 +1235,7 @@ impl App {
             ui.set_settings_visible(false);
             ui.set_connecting(false);
             ui.set_connecting_target("".into());
+            ui.set_signal_bars(4);
             ui.set_pairing_visible(false);
             ui.set_can_reconnect(true);
             ui.set_device_name(name);
@@ -1282,6 +1315,7 @@ impl App {
                     ReceiverEvent::AudioState(state) => {
                         app.set(move |ui| ui.set_audio_muted(state.muted));
                     }
+                    ReceiverEvent::AudioInputs(state) => app.apply_audio_inputs(state),
                     ReceiverEvent::SenderStats(_) | ReceiverEvent::StreamStarted { .. } => {}
                 }
             }
@@ -1316,14 +1350,22 @@ impl App {
         self.auto_connect_tried.store(false, Ordering::Relaxed);
         self.camera_index.store(0, Ordering::Relaxed);
         *self.connected_id.lock().unwrap() = String::new();
-        self.set(|ui| {
+        *self.audio_inputs.lock().unwrap() = AudioInputs {
+            inputs: Vec::new(),
+            selected: String::new(),
+        };
+        let audio_input_options = audio_input_options(&[]);
+        self.set(move |ui| {
             ui.set_streaming(false);
             ui.set_fullscreen(false);
             ui.set_connecting_target("".into());
+            ui.set_signal_bars(0);
             ui.set_connected_id("".into());
             ui.set_connected_address("".into());
             ui.set_audio_available(false);
             ui.set_audio_muted(false);
+            ui.set_audio_input_options(ModelRc::new(VecModel::from(audio_input_options)));
+            ui.set_selected_audio_input(0);
             ui.set_camera_names(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
         });
         self.refresh_paired();
@@ -1366,6 +1408,16 @@ impl App {
             stats.packets_lost as f64 * 100.0 / total as f64
         };
         ui.set_loss(format!("{loss:.1} %").into());
+        let bars = if loss > 15.0 || latency > 600.0 {
+            1
+        } else if loss > 5.0 || latency > 350.0 {
+            2
+        } else if loss > 1.5 || latency > 180.0 {
+            3
+        } else {
+            4
+        };
+        ui.set_signal_bars(bars);
         let details = format_details(
             &stats,
             self.hardware_decode.load(Ordering::Relaxed),
@@ -1565,6 +1617,56 @@ impl App {
             self.log(format!("Audio {}", if muted { "muted" } else { "unmuted" }));
         } else {
             self.set(move |ui| ui.set_audio_muted(!muted));
+        }
+    }
+
+    fn apply_audio_inputs(&self, state: AudioInputs) {
+        tracing::info!(
+            inputs = ?state
+                .inputs
+                .iter()
+                .map(|input| format!("{}:{} ({})", input.id, input.name, input.kind))
+                .collect::<Vec<_>>(),
+            selected = %state.selected,
+            "phone microphone sources"
+        );
+        let options = audio_input_options(&state.inputs);
+        let selected = audio_input_index(&state.inputs, &state.selected) as i32;
+        *self.audio_inputs.lock().unwrap() = state;
+        self.set(move |ui| {
+            ui.set_audio_input_options(ModelRc::new(VecModel::from(options)));
+            ui.set_selected_audio_input(selected);
+        });
+    }
+
+    fn audio_input_changed(&self, index: i32) {
+        let state = self.audio_inputs.lock().unwrap().clone();
+        let previous = audio_input_index(&state.inputs, &state.selected) as i32;
+        let (input_id, label) = if index <= 0 {
+            (String::new(), "System default (auto)".to_string())
+        } else if let Some(input) = state.inputs.get((index - 1) as usize) {
+            (input.id.clone(), input.name.clone())
+        } else {
+            self.set(move |ui| ui.set_selected_audio_input(previous));
+            return;
+        };
+        let sent = {
+            let session = self.session.lock().unwrap();
+            session
+                .as_ref()
+                .is_some_and(|session| session.receiver.set_audio_input(input_id.clone()).is_ok())
+        };
+        if sent {
+            self.audio_inputs.lock().unwrap().selected = input_id;
+            self.set(move |ui| ui.set_selected_audio_input(index));
+            self.log(format!("Microphone source: {label}"));
+        } else {
+            self.log("Cannot change the microphone source while disconnected");
+            let options = audio_input_options(&state.inputs);
+            self.set(move |ui| {
+                ui.set_audio_input_options(ModelRc::new(VecModel::from(options)));
+                ui.set_selected_audio_input(previous);
+            });
         }
     }
 

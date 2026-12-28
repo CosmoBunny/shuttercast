@@ -24,6 +24,10 @@ object Commands {
     var audioGain: Float = 1.0f
         private set
 
+    @Volatile
+    var audioInputId: String = ""
+        private set
+
     @JvmStatic
     fun reportError(code: String, message: String) {
         Log.e(TAG, "$code: $message")
@@ -145,5 +149,11 @@ object Commands {
         } else {
             Log.w(TAG, "Ignoring invalid audio gain $gain")
         }
+    }
+
+    @JvmStatic
+    fun setAudioInput(inputId: String) {
+        audioInputId = inputId
+        CameraService.instance?.setAudioInput(inputId)
     }
 }

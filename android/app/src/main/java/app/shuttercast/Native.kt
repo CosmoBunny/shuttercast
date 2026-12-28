@@ -19,6 +19,8 @@ object Native {
 
     external fun setCameraInfo(cameras: Array<String>)
 
+    external fun setAudioInputs(inputs: Array<String>)
+
     external fun setAudioCapability(supported: Boolean)
 
     external fun setAudioPermission(granted: Boolean)
