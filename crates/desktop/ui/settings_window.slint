@@ -4222,6 +4222,13 @@ export component SettingsWindow inherits Rectangle {
     width: 100%;
     height: 100%;
     background: transparent;
+    in property <bool> connected: false;
+
+    changed connected => {
+        if (!root.connected && root.active-tab == 0) {
+            root.active-tab = 3;
+        }
+    }
 
     in-out property <[string]> height-options: ["1080p", "960p", "900p", "720p", "600p", "576p", "540p", "480p", "288p", "240p", "144p"];
     in-out property <int> selected-height: 0;
@@ -4413,7 +4420,7 @@ export component SettingsWindow inherits Rectangle {
             font-weight: 400;
         }
 
-        Rectangle {
+        if root.connected: Rectangle {
             x: 11.587px; y: 68.324px; width: 179.641px; height: 44.529px;
             border-radius: 10px; background: #0a0a0b;
             TouchArea { clicked => { root.open-menu = -1; root.active-tab = 0; } }
@@ -4472,7 +4479,7 @@ export component SettingsWindow inherits Rectangle {
         }
 
         // ---- Fixed sidebar labels: one label per row, never overlapping ----
-        Text {
+        if root.connected: Text {
             x: 25.260px; y: 68.324px;
             height: 44.529px;
             vertical-alignment: center;
@@ -4621,7 +4628,7 @@ export component SettingsWindow inherits Rectangle {
             }
         }
 
-        if root.active-tab == 0: Rectangle {
+        if root.connected && root.active-tab == 0: Rectangle {
             x: 209.151px; y: 0px;
             width: 703.413px; height: parent.height;
             CameraPage {
