@@ -441,6 +441,34 @@ pub fn set_audio_capability<'local>(
 }
 
 #[jni::jni_mangle("app.shuttercast.Native")]
+pub fn set_audio_permission<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    granted: bool,
+) {
+    unowned
+        .with_env(|_env| -> JniResult<()> {
+            phone::set_audio_permission(granted);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn report_audio_capture_state<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    active: bool,
+) {
+    unowned
+        .with_env(|_env| -> JniResult<()> {
+            phone::report_audio_capture_state(active);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
 pub fn set_codec_config<'local>(
     mut unowned: EnvUnowned<'local>,
     _class: JObject<'local>,

@@ -137,27 +137,7 @@ class CameraService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Shuttercast")
-            .setContentText("Streaming to your computer")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .build()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                    if (micGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-                startForeground(NOTIFICATION_ID, notification, types)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (error: SecurityException) {
-            report("foreground_start_failed", "Cannot run in the foreground", error)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val config = Config(
+        var config = Config(
             intent?.getIntExtra("width", 1280) ?: 1280,
             intent?.getIntExtra("height", 720) ?: 720,
             intent?.getIntExtra("fps", 30) ?: 30,
@@ -166,7 +146,45 @@ class CameraService : Service() {
             intent?.getStringExtra("quality") ?: "fast",
             intent?.getIntExtra("audioBitrate", 0) ?: 0,
         )
-        Log.i(TAG, "CameraService.onStartCommand: ${config.width}x${config.height}@${config.fps} ${config.bitrateKbps}kbps camera=${config.cameraId} quality=${config.quality} audio=${config.audioBitrateKbps}kbps")
+        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val useAudio = config.audioBitrateKbps > 0 && micGranted
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Shuttercast")
+            .setContentText("Streaming to your computer")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    if (useAudio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                try {
+                    startForeground(NOTIFICATION_ID, notification, types)
+                } catch (error: SecurityException) {
+                    if (!useAudio) throw error
+                    // A microphone foreground service can be refused (e.g. started
+                    // while the app is in the background). Keep video running.
+                    report(
+                        "audio_foreground_denied",
+                        "Microphone foreground service was denied; streaming video without audio",
+                        error,
+                    )
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+                    )
+                    config = config.copy(audioBitrateKbps = 0)
+                }
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (error: SecurityException) {
+            report("foreground_start_failed", "Cannot run in the foreground", error)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        Log.i(TAG, "CameraService.onStartCommand: ${config.width}x${config.height}@${config.fps} ${config.bitrateKbps}kbps camera=${config.cameraId} quality=${config.quality} audio=${config.audioBitrateKbps}kbps micGranted=$micGranted")
         if (!start(config)) {
             stopSelf()
         }
@@ -880,10 +898,14 @@ class CameraService : Service() {
     }
 
     fun setAudioMute(muted: Boolean) {
-        audioCapture.setMuted(muted)
+        if (::audioCapture.isInitialized) {
+            audioCapture.setMuted(muted)
+        }
     }
 
     fun setAudioGain(gain: Float) {
-        audioCapture.setGain(gain)
+        if (::audioCapture.isInitialized) {
+            audioCapture.setGain(gain)
+        }
     }
 }

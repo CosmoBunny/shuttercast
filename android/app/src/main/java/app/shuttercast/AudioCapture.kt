@@ -43,6 +43,7 @@ class AudioCapture(private val context: Context) {
         private const val MAX_BITRATE_KBPS = 510
         private const val INPUT_TIMEOUT_US = 10_000L
         private const val MAX_INPUT_BYTES = 4_096
+        private const val STOP_JOIN_TIMEOUT_MS = 500L
 
         private val AUDIO_SOURCES = intArrayOf(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -80,43 +81,64 @@ class AudioCapture(private val context: Context) {
 
     @Volatile private var muted = false
     @Volatile private var gain = 1.0f
+    private val controlLock = Any()
     private var session: Session? = null
 
     /** Start capture/encode in lockstep with a video stream. */
-    @Synchronized
     fun start(bitrateKbps: Int) {
-        stopLocked()
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            report("audio_permission_denied", "The RECORD_AUDIO permission is missing")
-            return
+        synchronized(controlLock) {
+            stopCurrentLocked()
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                report(
+                    "audio_permission_denied",
+                    "Microphone permission denied; grant RECORD_AUDIO to stream audio",
+                )
+                return
+            }
+            val clampedBitrate = bitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS)
+            val worker = HandlerThread("shuttercast-audio", Process.THREAD_PRIORITY_AUDIO).apply {
+                start()
+            }
+            val current = Session().apply {
+                thread = worker
+                handler = Handler(worker.looper)
+            }
+            synchronized(this) {
+                session = current
+            }
+            current.handler?.post { captureLoop(current, clampedBitrate) }
         }
-        val clampedBitrate = bitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS)
-        val worker = HandlerThread("shuttercast-audio", Process.THREAD_PRIORITY_AUDIO).apply {
-            start()
-        }
-        val current = Session().apply {
-            thread = worker
-            handler = Handler(worker.looper)
-        }
-        session = current
-        current.handler?.post { captureLoop(current, clampedBitrate) }
     }
 
     /** Stop capture and release AudioRecord/MediaCodec. */
-    @Synchronized
     fun stop() {
-        stopLocked()
+        synchronized(controlLock) {
+            stopCurrentLocked()
+        }
     }
 
-    private fun stopLocked() {
-        val current = session ?: return
-        session = null
+    private fun stopCurrentLocked() {
+        val current = synchronized(this) {
+            val existing = session
+            session = null
+            existing
+        } ?: return
         current.active = false
         // Unblock AudioRecord.read(READ_BLOCKING); the capture thread releases
         // both resources in its own finally block.
         runCatching { current.record?.stop() }
+        val thread = current.thread
+        if (thread != null && thread !== Thread.currentThread()) {
+            // Wait briefly for AudioRecord/MediaCodec release so a fast camera
+            // restart does not race the old session for the microphone.
+            runCatching { thread.join(STOP_JOIN_TIMEOUT_MS) }
+            if (thread.isAlive) {
+                Log.w(TAG, "AudioCapture: capture thread still stopping after ${STOP_JOIN_TIMEOUT_MS}ms")
+            }
+        }
+        Native.reportAudioCaptureState(false)
     }
 
     fun setMuted(value: Boolean) {
@@ -167,6 +189,8 @@ class AudioCapture(private val context: Context) {
                 report("audio_record_failed", "The microphone did not start recording")
                 return
             }
+            if (!current.active) return
+            Native.reportAudioCaptureState(true)
             Log.i(
                 TAG,
                 "AudioCapture: started 48 kHz mono PCM16 -> Opus ${bitrateKbps}kbps " +
@@ -220,7 +244,7 @@ class AudioCapture(private val context: Context) {
                 } else {
                     Log.w(TAG, "AudioCapture: no input buffer available, dropping one frame")
                 }
-                drainEncoder(localCodec, info)
+                if (!drainEncoder(localCodec, info)) return
             }
         } catch (error: SecurityException) {
             report("audio_permission_denied", "The RECORD_AUDIO permission is missing", error)
@@ -236,10 +260,16 @@ class AudioCapture(private val context: Context) {
             current.record = null
             current.codec = null
             current.thread?.quitSafely()
-            synchronized(this@AudioCapture) {
+            val owned = synchronized(this@AudioCapture) {
                 if (session === current) {
                     session = null
+                    true
+                } else {
+                    false
                 }
+            }
+            if (owned) {
+                Native.reportAudioCaptureState(false)
             }
             Log.i(TAG, "AudioCapture: stopped")
         }
@@ -299,11 +329,11 @@ class AudioCapture(private val context: Context) {
         return null
     }
 
-    private fun drainEncoder(codec: MediaCodec, info: MediaCodec.BufferInfo) {
+    private fun drainEncoder(codec: MediaCodec, info: MediaCodec.BufferInfo): Boolean {
         while (true) {
             val outputIndex = codec.dequeueOutputBuffer(info, 0)
             when {
-                outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> return true
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     Log.i(TAG, "AudioCapture: output format ${codec.outputFormat}")
                     continue
@@ -333,12 +363,12 @@ class AudioCapture(private val context: Context) {
                         }
                     } catch (error: Exception) {
                         report("audio_push_failed", "Cannot hand an Opus packet to the sender", error)
-                        return
+                        return false
                     } finally {
                         codec.releaseOutputBuffer(outputIndex, false)
                     }
                 }
-                else -> return
+                else -> return true
             }
         }
     }

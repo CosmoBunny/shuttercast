@@ -247,12 +247,19 @@ struct Phone {
     sent_audio_frames: AtomicU64,
     sent_audio_bytes: AtomicU64,
     stream_generation: AtomicU64,
+    audio_capture_active: AtomicBool,
+    audio_error: Mutex<Option<(String, String)>>,
+    last_error: Mutex<Option<(String, String)>>,
 }
 
 static PHONE: OnceLock<Arc<Phone>> = OnceLock::new();
 /// Set by MainActivity before `Native.start`: whether this phone has a
 /// 48 kHz mono Opus encoder and a microphone to advertise in `Hello.audio`.
 static AUDIO_CAPABLE: AtomicBool = AtomicBool::new(false);
+/// Whether RECORD_AUDIO is currently granted. Effective audio advertisement is
+/// `AUDIO_CAPABLE && AUDIO_PERMISSION`; the UI shows both independently so a
+/// missing permission is never mistaken for missing hardware.
+static AUDIO_PERMISSION: AtomicBool = AtomicBool::new(false);
 /// UI weak ref staged by `run_ui` if the Slint thread starts before
 /// `Native.start` initialises `PHONE` (otherwise the first frame would stay on
 /// its default "Starting…" status with no callbacks wired).
@@ -320,6 +327,9 @@ fn phone(config: StartConfig) -> Arc<Phone> {
                 sent_audio_frames: AtomicU64::new(0),
                 sent_audio_bytes: AtomicU64::new(0),
                 stream_generation: AtomicU64::new(0),
+                audio_capture_active: AtomicBool::new(false),
+                audio_error: Mutex::new(None),
+                last_error: Mutex::new(None),
             })
         })
         .clone()
@@ -423,26 +433,184 @@ pub fn set_address(address: IpAddr) {
     }
 }
 
-/// Advertise Opus audio only when MainActivity found a microphone and a
-/// `audio/opus` MediaCodec encoder supporting 48 kHz mono.
+const AUDIO_TONE_OFF: i32 = 0;
+const AUDIO_TONE_OK: i32 = 1;
+const AUDIO_TONE_WARN: i32 = 2;
+const AUDIO_TONE_ERROR: i32 = 3;
+
+fn effective_audio_capability(supported: bool, permission_granted: bool) -> bool {
+    supported && permission_granted
+}
+
+fn valid_audio_gain(gain: f32) -> bool {
+    gain.is_finite() && gain >= 0.0
+}
+
+fn audio_ui_status(
+    capable: bool,
+    permission_granted: bool,
+    streaming: bool,
+    audio_active: bool,
+    muted: bool,
+    capture_active: bool,
+    has_error: bool,
+) -> (&'static str, i32) {
+    if !capable {
+        return ("Microphone unavailable on this phone", AUDIO_TONE_WARN);
+    }
+    if !permission_granted {
+        return ("Microphone permission not granted", AUDIO_TONE_WARN);
+    }
+    if streaming {
+        if !audio_active {
+            return ("Microphone off (audio not requested)", AUDIO_TONE_OFF);
+        }
+        if has_error {
+            return ("Microphone unavailable", AUDIO_TONE_ERROR);
+        }
+        if muted {
+            return ("Microphone muted", AUDIO_TONE_WARN);
+        }
+        if capture_active {
+            return ("Microphone active", AUDIO_TONE_OK);
+        }
+        return ("Microphone starting…", AUDIO_TONE_WARN);
+    }
+    ("Microphone ready", AUDIO_TONE_OK)
+}
+
+fn format_audio_stats(
+    audio_active: bool,
+    muted: bool,
+    capture_active: bool,
+    has_error: bool,
+    audio_kbps: u64,
+    frames: u64,
+) -> String {
+    if !audio_active {
+        return String::new();
+    }
+    if has_error {
+        return format!("Microphone error · {frames} Opus frames sent");
+    }
+    if muted {
+        return format!("Microphone muted · {frames} Opus frames sent");
+    }
+    if !capture_active {
+        return format!("Microphone not running · {frames} Opus frames sent");
+    }
+    format!("Audio Opus {audio_kbps} kbps · {frames} frames sent")
+}
+
+fn initial_audio_stats(audio: &AudioConfig, muted: bool) -> String {
+    format!(
+        "Audio Opus · {} kHz mono · {} kbps · {}",
+        audio.sample_rate / 1000,
+        audio.bitrate_kbps,
+        if muted { "muted" } else { "starting…" }
+    )
+}
+
+#[derive(Clone)]
+struct AudioUiSnapshot {
+    capable: bool,
+    permission_granted: bool,
+    active: bool,
+    muted: bool,
+    capture_active: bool,
+    error: String,
+    status: &'static str,
+    tone: i32,
+}
+
+fn apply_audio_ui(ui: &AppWindow, snapshot: &AudioUiSnapshot) {
+    ui.set_audio_capable(snapshot.capable);
+    ui.set_audio_permission_granted(snapshot.permission_granted);
+    ui.set_audio_active(snapshot.active);
+    ui.set_audio_muted(snapshot.muted);
+    ui.set_audio_capture_active(snapshot.capture_active);
+    ui.set_audio_error(snapshot.error.as_str().into());
+    ui.set_audio_status(snapshot.status.into());
+    ui.set_audio_status_tone(snapshot.tone);
+}
+
+/// Record whether MainActivity found a microphone and an `audio/opus`
+/// MediaCodec encoder supporting 48 kHz mono. Effective advertisement also
+/// requires RECORD_AUDIO permission (see `set_audio_permission`).
 pub fn set_audio_capability(supported: bool) {
     let previous = AUDIO_CAPABLE.swap(supported, Ordering::Relaxed);
     log_to_logcat(
         tracing::Level::INFO,
         &format!("set_audio_capability: {supported}"),
     );
+    let Some(phone) = PHONE.get() else {
+        return;
+    };
+    phone.update_audio_ui();
     if previous == supported {
         return;
     }
-    if let Some(phone) = PHONE.get()
-        && phone.sender.lock().unwrap().is_some()
+    let permission = AUDIO_PERMISSION.load(Ordering::Relaxed);
+    if effective_audio_capability(previous, permission)
+        != effective_audio_capability(supported, permission)
     {
-        let handle = phone.runtime.handle().clone();
-        let phone = phone.clone();
-        handle.spawn(async move {
-            phone.restart_sender().await;
-        });
+        phone.restart_sender_if_idle();
     }
+}
+
+/// Keep RECORD_AUDIO permission in sync with runtime grants/revocations.
+pub fn set_audio_permission(granted: bool) {
+    let previous = AUDIO_PERMISSION.swap(granted, Ordering::Relaxed);
+    log_to_logcat(
+        tracing::Level::INFO,
+        &format!("set_audio_permission: {granted}"),
+    );
+    let Some(phone) = PHONE.get() else {
+        return;
+    };
+    let capable = AUDIO_CAPABLE.load(Ordering::Relaxed);
+    if granted {
+        phone.clear_error_with_code("audio_permission_denied");
+        if previous != granted && capable && phone.streaming_audio_without_capture() {
+            report_error(
+                "audio_restart_required",
+                "Microphone permission granted; restart the stream to enable audio",
+            );
+        } else {
+            phone.update_audio_ui();
+        }
+    } else {
+        let already_denied = phone
+            .audio_error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(code, _)| code == "audio_permission_denied");
+        if capable && !already_denied {
+            report_error(
+                "audio_permission_denied",
+                "Microphone permission denied; grant RECORD_AUDIO in Android Settings to stream audio",
+            );
+        } else {
+            phone.update_audio_ui();
+        }
+    }
+    if effective_audio_capability(capable, previous) != effective_audio_capability(capable, granted)
+    {
+        phone.restart_sender_if_idle();
+    }
+}
+
+/// Actual AudioRecord/MediaCodec capture state from AudioCapture.
+pub fn report_audio_capture_state(active: bool) {
+    let Some(phone) = PHONE.get() else {
+        return;
+    };
+    phone.audio_capture_active.store(active, Ordering::Relaxed);
+    if active {
+        phone.audio_error.lock().unwrap().take();
+    }
+    phone.update_audio_ui();
 }
 
 pub fn set_codec_config(data: Vec<u8>) {
@@ -507,14 +675,14 @@ pub fn report_error(code: &str, message: &str) {
         &format!("report_error: {code}: {message}"),
     );
     if let Some(phone) = PHONE.get() {
-        let status = format!("{message} ({code})");
-        phone.update(move |ui| ui.set_status(status.into()));
+        phone.apply_reported_error(code, message);
     }
 }
 
 pub fn report_permission_result(granted: bool) {
     if granted {
         if let Some(phone) = PHONE.get() {
+            phone.clear_error_with_code("camera_permission_denied");
             phone.update(|ui| ui.set_status("Camera permission granted".into()));
         }
     } else {
@@ -627,14 +795,130 @@ impl Phone {
         }
     }
 
+    fn audio_snapshot(&self) -> AudioUiSnapshot {
+        let capable = AUDIO_CAPABLE.load(Ordering::Relaxed);
+        let permission_granted = AUDIO_PERMISSION.load(Ordering::Relaxed);
+        let active = self.audio_stream.lock().unwrap().is_some();
+        let streaming = self.stream.lock().unwrap().is_some();
+        let muted = self.audio_state.lock().unwrap().muted;
+        let capture_active = self.audio_capture_active.load(Ordering::Relaxed);
+        let error = self
+            .audio_error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, message)| message.clone())
+            .unwrap_or_default();
+        let (status, tone) = audio_ui_status(
+            capable,
+            permission_granted,
+            streaming,
+            active,
+            muted,
+            capture_active,
+            !error.is_empty(),
+        );
+        AudioUiSnapshot {
+            capable,
+            permission_granted,
+            active,
+            muted,
+            capture_active,
+            error,
+            status,
+            tone,
+        }
+    }
+
+    fn update_audio_ui(&self) {
+        let snapshot = self.audio_snapshot();
+        self.update(move |ui| apply_audio_ui(&ui, &snapshot));
+    }
+
+    fn error_banner_text(&self) -> String {
+        self.last_error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, message)| message.clone())
+            .unwrap_or_default()
+    }
+
+    fn clear_error_with_code(&self, code: &str) {
+        let cleared_last = {
+            let mut last = self.last_error.lock().unwrap();
+            if last.as_ref().is_some_and(|(stored, _)| stored == code) {
+                *last = None;
+                true
+            } else {
+                false
+            }
+        };
+        let cleared_audio = {
+            let mut audio = self.audio_error.lock().unwrap();
+            if audio.as_ref().is_some_and(|(stored, _)| stored == code) {
+                *audio = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared_last || cleared_audio {
+            let snapshot = self.audio_snapshot();
+            let banner = self.error_banner_text();
+            self.update(move |ui| {
+                apply_audio_ui(&ui, &snapshot);
+                ui.set_error_message(banner.into());
+            });
+        }
+    }
+
+    fn apply_reported_error(&self, code: &str, message: &str) {
+        let is_audio = code.starts_with("audio_");
+        let code = code.to_string();
+        let message = message.to_string();
+        if is_audio {
+            self.audio_capture_active.store(false, Ordering::Relaxed);
+            *self.audio_error.lock().unwrap() = Some((code.clone(), message.clone()));
+        }
+        *self.last_error.lock().unwrap() = Some((code.clone(), message.clone()));
+        let snapshot = self.audio_snapshot();
+        let audio_stats = if is_audio && snapshot.active {
+            let frames = self.sent_audio_frames.load(Ordering::Relaxed);
+            format_audio_stats(true, snapshot.muted, false, true, 0, frames)
+        } else {
+            String::new()
+        };
+        let status = format!("{message} ({code})");
+        let banner = message;
+        self.update(move |ui| {
+            apply_audio_ui(&ui, &snapshot);
+            ui.set_status(status.into());
+            ui.set_error_message(banner.into());
+            if !audio_stats.is_empty() {
+                ui.set_audio_stats(audio_stats.into());
+            }
+        });
+    }
+
+    fn streaming_audio_without_capture(&self) -> bool {
+        if self.audio_stream.lock().unwrap().is_none() {
+            return false;
+        }
+        if self.audio_capture_active.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.audio_error.lock().unwrap().is_none()
+    }
+
     fn publish_ui(&self) {
         let address = self.advertise_address.lock().unwrap().to_string();
         let running = self.sender.lock().unwrap().is_some();
         let stream = self.stream.lock().unwrap().clone();
         let streaming = stream.is_some();
         let stats = stream.as_ref().map(summary).unwrap_or_default();
-        let audio_active = self.audio_stream.lock().unwrap().is_some();
-        let audio_state = *self.audio_state.lock().unwrap();
+        let audio_snapshot = self.audio_snapshot();
+        let error_message = self.error_banner_text();
         let client_name = self.client_name.lock().unwrap().clone();
         let (names, selected, max_connections_index, advertise) = {
             let settings = self.settings.lock().unwrap();
@@ -663,9 +947,9 @@ impl Phone {
             ui.set_streaming(streaming);
             ui.set_client_name(client_name.into());
             ui.set_stats(stats.into());
-            ui.set_audio_active(audio_active);
-            ui.set_audio_muted(audio_state.muted);
             ui.set_audio_stats("".into());
+            apply_audio_ui(&ui, &audio_snapshot);
+            ui.set_error_message(error_message.into());
             ui.set_pairing_code(pairing_code.into());
             ui.set_max_connections_index(max_connections_index);
             ui.set_advertise(advertise);
@@ -751,6 +1035,13 @@ impl Phone {
                 phone.restart_sender().await;
             });
         }
+    }
+
+    fn restart_sender_if_idle(self: &Arc<Self>) {
+        if self.stream.lock().unwrap().is_some() {
+            return;
+        }
+        self.restart_if_running();
     }
 
     fn max_connections_changed(self: &Arc<Self>, index: i32) {
@@ -848,7 +1139,10 @@ impl Phone {
                 max_height: 1080,
                 max_fps: 60,
             }],
-            audio: if AUDIO_CAPABLE.load(Ordering::Relaxed) {
+            audio: if effective_audio_capability(
+                AUDIO_CAPABLE.load(Ordering::Relaxed),
+                AUDIO_PERMISSION.load(Ordering::Relaxed),
+            ) {
                 vec![AudioCapability {
                     codec: AudioCodec::Opus,
                     sample_rate: 48_000,
@@ -869,9 +1163,15 @@ impl Phone {
         let mut sender = Sender::start(config).await?;
         let events = sender.take_events().expect("the sender has an event queue");
         *self.sender.lock().unwrap() = Some(sender);
-        self.update(|ui| {
+        *self.last_error.lock().unwrap() = None;
+        self.audio_capture_active.store(false, Ordering::Relaxed);
+        self.audio_error.lock().unwrap().take();
+        let audio_snapshot = self.audio_snapshot();
+        self.update(move |ui| {
             ui.set_running(true);
             ui.set_status("Waiting for a computer to connect".into());
+            ui.set_error_message("".into());
+            apply_audio_ui(&ui, &audio_snapshot);
         });
         self.refresh_pairing_code();
         let phone = self.clone();
@@ -918,27 +1218,27 @@ impl Phone {
                     });
                 }
                 SenderEvent::ClientDisconnected => {
-                    self.update(|ui| {
+                    *self.stream.lock().unwrap() = None;
+                    *self.audio_stream.lock().unwrap() = None;
+                    self.audio_capture_active.store(false, Ordering::Relaxed);
+                    self.audio_error.lock().unwrap().take();
+                    let audio_snapshot = self.audio_snapshot();
+                    self.update(move |ui| {
                         ui.set_streaming(false);
                         ui.set_torch(false);
                         ui.set_live_stats("".into());
-                        ui.set_audio_active(false);
                         ui.set_audio_stats("".into());
+                        apply_audio_ui(&ui, &audio_snapshot);
                         ui.set_status("The computer disconnected".into());
                     });
                 }
                 SenderEvent::StreamStarted(video, audio) => {
                     let has_audio = audio.is_some();
                     let audio_bitrate = audio.as_ref().map(|a| a.bitrate_kbps).unwrap_or(0);
-                    let initial_audio_stats = audio
+                    let audio_state = *self.audio_state.lock().unwrap();
+                    let initial_audio = audio
                         .as_ref()
-                        .map(|a| {
-                            format!(
-                                "Audio Opus · {} kHz mono · {} kbps · starting…",
-                                a.sample_rate / 1000,
-                                a.bitrate_kbps
-                            )
-                        })
+                        .map(|config| initial_audio_stats(config, audio_state.muted))
                         .unwrap_or_default();
                     log_to_logcat(
                         tracing::Level::INFO,
@@ -962,15 +1262,18 @@ impl Phone {
                     self.sent_audio_bytes.store(0, Ordering::Relaxed);
                     let generation = self.stream_generation.fetch_add(1, Ordering::Relaxed) + 1;
                     let camera = self.camera().map(|camera| camera.id).unwrap_or_default();
-                    let audio_state = *self.audio_state.lock().unwrap();
+                    self.audio_capture_active.store(false, Ordering::Relaxed);
+                    self.audio_error.lock().unwrap().take();
+                    *self.last_error.lock().unwrap() = None;
+                    let audio_snapshot = self.audio_snapshot();
                     self.update(move |ui| {
                         ui.set_streaming(true);
                         ui.set_status("Streaming".into());
+                        ui.set_error_message("".into());
                         ui.set_stats(stats.into());
                         ui.set_live_stats("Starting the camera…".into());
-                        ui.set_audio_active(has_audio);
-                        ui.set_audio_muted(audio_state.muted);
-                        ui.set_audio_stats(initial_audio_stats.into());
+                        ui.set_audio_stats(initial_audio.into());
+                        apply_audio_ui(&ui, &audio_snapshot);
                     });
                     let (width, height, fps, bitrate, quality) = self.stream_parameters();
                     bridge::start_camera(
@@ -996,15 +1299,18 @@ impl Phone {
                 SenderEvent::StreamStopped => {
                     *self.stream.lock().unwrap() = None;
                     *self.audio_stream.lock().unwrap() = None;
+                    self.audio_capture_active.store(false, Ordering::Relaxed);
+                    self.audio_error.lock().unwrap().take();
                     bridge::stop_camera();
-                    self.update(|ui| {
+                    let audio_snapshot = self.audio_snapshot();
+                    self.update(move |ui| {
                         ui.set_streaming(false);
                         ui.set_torch(false);
                         ui.set_status("Waiting for a computer to connect".into());
                         ui.set_stats("".into());
                         ui.set_live_stats("".into());
-                        ui.set_audio_active(false);
                         ui.set_audio_stats("".into());
+                        apply_audio_ui(&ui, &audio_snapshot);
                     });
                 }
                 SenderEvent::KeyframeRequested => bridge::request_keyframe(),
@@ -1052,16 +1358,20 @@ impl Phone {
                 SenderEvent::SetAudioMute(muted) => {
                     self.audio_state.lock().unwrap().muted = muted;
                     bridge::set_audio_mute(muted);
-                    self.update(move |ui| ui.set_audio_muted(muted));
+                    self.update_audio_ui();
                 }
                 SenderEvent::SetAudioGain(gain) => {
-                    self.audio_state.lock().unwrap().gain = gain;
-                    bridge::set_audio_gain(gain);
-                    // Re-send the phone's authoritative state so a local mute
-                    // is not overwritten by core's cached audio_state.
-                    let state = *self.audio_state.lock().unwrap();
-                    if let Some(sender) = self.sender.lock().unwrap().as_ref() {
-                        sender.send_audio_state(state);
+                    if !valid_audio_gain(gain) {
+                        tracing::warn!(gain, "ignoring an invalid audio gain");
+                    } else {
+                        self.audio_state.lock().unwrap().gain = gain;
+                        bridge::set_audio_gain(gain);
+                        // Re-send the phone's authoritative state so a local mute
+                        // is not overwritten by core's cached audio_state.
+                        let state = *self.audio_state.lock().unwrap();
+                        if let Some(sender) = self.sender.lock().unwrap().as_ref() {
+                            sender.send_audio_state(state);
+                        }
                     }
                 }
             }
@@ -1098,16 +1408,18 @@ impl Phone {
                     let audio_frames = phone.sent_audio_frames.load(Ordering::Relaxed);
                     let audio_bytes = phone.sent_audio_bytes.load(Ordering::Relaxed);
                     let muted = phone.audio_state.lock().unwrap().muted;
+                    let capture_active = phone.audio_capture_active.load(Ordering::Relaxed);
+                    let has_error = phone.audio_error.lock().unwrap().is_some();
                     let audio_kbps = audio_bytes.saturating_sub(last_audio_bytes) * 8 / 1000;
                     last_audio_bytes = audio_bytes;
-                    if muted {
-                        format!("Microphone muted · {} Opus frames sent", audio_frames)
-                    } else {
-                        format!(
-                            "Audio Opus {} kbps · {} frames sent",
-                            audio_kbps, audio_frames
-                        )
-                    }
+                    format_audio_stats(
+                        true,
+                        muted,
+                        capture_active,
+                        has_error,
+                        audio_kbps,
+                        audio_frames,
+                    )
                 } else {
                     String::new()
                 };
@@ -1145,6 +1457,11 @@ impl Phone {
                 .map(|a| a.bitrate_kbps)
                 .unwrap_or(0);
             let audio_state = *self.audio_state.lock().unwrap();
+            if audio_bitrate > 0 {
+                self.audio_capture_active.store(false, Ordering::Relaxed);
+                self.audio_error.lock().unwrap().take();
+                self.update_audio_ui();
+            }
             bridge::stop_camera();
             bridge::start_camera(width, height, fps, bitrate, &camera, quality, audio_bitrate);
             if audio_bitrate > 0 {
@@ -1167,7 +1484,7 @@ impl Phone {
         if let Some(sender) = self.sender.lock().unwrap().as_ref() {
             sender.send_audio_state(state);
         }
-        self.update(move |ui| ui.set_audio_muted(muted));
+        self.update_audio_ui();
     }
 
     /// G43: receive the selected index directly from the dropdown callback and
@@ -1202,19 +1519,24 @@ impl Phone {
         }
         *self.stream.lock().unwrap() = None;
         *self.audio_stream.lock().unwrap() = None;
+        self.audio_capture_active.store(false, Ordering::Relaxed);
+        self.audio_error.lock().unwrap().take();
+        *self.last_error.lock().unwrap() = None;
         self.prompts.clear();
         let handle = self.runtime.handle().clone();
         handle.spawn(async move {
             bridge::stop_camera();
         });
-        self.update(|ui| {
+        let audio_snapshot = self.audio_snapshot();
+        self.update(move |ui| {
             ui.set_running(false);
             ui.set_streaming(false);
             ui.set_torch(false);
             ui.set_stats("".into());
             ui.set_live_stats("".into());
-            ui.set_audio_active(false);
             ui.set_audio_stats("".into());
+            ui.set_error_message("".into());
+            apply_audio_ui(&ui, &audio_snapshot);
             ui.set_status("Stopped".into());
         });
         self.show_prompt();
@@ -1339,5 +1661,99 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         prompts.clear();
         assert!(!waiting.await.unwrap());
+    }
+
+    #[test]
+    fn audio_capability_requires_hardware_and_permission() {
+        assert!(!effective_audio_capability(false, false));
+        assert!(!effective_audio_capability(false, true));
+        assert!(!effective_audio_capability(true, false));
+        assert!(effective_audio_capability(true, true));
+    }
+
+    #[test]
+    fn audio_status_reflects_permission_activity_mute_and_errors() {
+        assert_eq!(
+            audio_ui_status(false, true, false, false, false, false, false),
+            ("Microphone unavailable on this phone", AUDIO_TONE_WARN)
+        );
+        assert_eq!(
+            audio_ui_status(true, false, true, true, false, true, false),
+            ("Microphone permission not granted", AUDIO_TONE_WARN)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, false, false, false, false, false),
+            ("Microphone ready", AUDIO_TONE_OK)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, true, false, false, false, false),
+            ("Microphone off (audio not requested)", AUDIO_TONE_OFF)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, true, true, false, false, false),
+            ("Microphone starting…", AUDIO_TONE_WARN)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, true, true, false, true, false),
+            ("Microphone active", AUDIO_TONE_OK)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, true, true, true, true, false),
+            ("Microphone muted", AUDIO_TONE_WARN)
+        );
+        assert_eq!(
+            audio_ui_status(true, true, true, true, false, true, true),
+            ("Microphone unavailable", AUDIO_TONE_ERROR)
+        );
+    }
+
+    #[test]
+    fn audio_stats_distinguish_live_muted_stopped_and_error() {
+        assert_eq!(format_audio_stats(false, false, true, false, 32, 10), "");
+        assert_eq!(
+            format_audio_stats(true, false, true, false, 32, 50),
+            "Audio Opus 32 kbps · 50 frames sent"
+        );
+        assert_eq!(
+            format_audio_stats(true, true, true, false, 32, 50),
+            "Microphone muted · 50 Opus frames sent"
+        );
+        assert_eq!(
+            format_audio_stats(true, false, false, false, 0, 50),
+            "Microphone not running · 50 Opus frames sent"
+        );
+        assert_eq!(
+            format_audio_stats(true, false, true, true, 0, 50),
+            "Microphone error · 50 Opus frames sent"
+        );
+    }
+
+    #[test]
+    fn initial_audio_stats_show_configured_format_and_mute() {
+        let audio = AudioConfig {
+            codec: AudioCodec::Opus,
+            sample_rate: 48_000,
+            channels: 1,
+            bitrate_kbps: 32,
+        };
+        assert_eq!(
+            initial_audio_stats(&audio, false),
+            "Audio Opus · 48 kHz mono · 32 kbps · starting…"
+        );
+        assert_eq!(
+            initial_audio_stats(&audio, true),
+            "Audio Opus · 48 kHz mono · 32 kbps · muted"
+        );
+    }
+
+    #[test]
+    fn audio_gain_must_be_finite_and_non_negative() {
+        assert!(valid_audio_gain(0.0));
+        assert!(valid_audio_gain(1.0));
+        assert!(valid_audio_gain(2.5));
+        assert!(!valid_audio_gain(-0.1));
+        assert!(!valid_audio_gain(f32::NAN));
+        assert!(!valid_audio_gain(f32::INFINITY));
+        assert!(!valid_audio_gain(f32::NEG_INFINITY));
     }
 }

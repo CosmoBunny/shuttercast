@@ -27,19 +27,20 @@ class MainActivity : NativeActivity() {
 
     @Volatile
     private var advertisedAddress: String? = null
+    private var audioPermissionKnown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i("Shuttercast", "MainActivity.onCreate entry")
         Commands.context = applicationContext
-        requestPermissions(
-            arrayOf(
-                Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ),
-            PERMISSION_REQUEST,
+        val requested = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requested += Manifest.permission.POST_NOTIFICATIONS
+        }
+        requestPermissions(requested.toTypedArray(), PERMISSION_REQUEST)
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         multicastLock = wifi.createMulticastLock("shuttercast-mdns").apply {
             setReferenceCounted(false)
@@ -51,8 +52,13 @@ class MainActivity : NativeActivity() {
         Native.setCameraInfo(cameraInfo())
         val hasMic = packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
         val hasOpus = AudioCapture.hasOpusEncoder()
-        Log.i("Shuttercast", "audio capability: microphone=$hasMic opus=$hasOpus")
+        val audioGranted = hasAudioPermission()
+        audioPermissionKnown = audioGranted
+        Log.i("Shuttercast", "audio capability: microphone=$hasMic opus=$hasOpus permission=$audioGranted")
         Native.setAudioCapability(hasMic && hasOpus)
+        if (audioGranted) {
+            Native.setAudioPermission(true)
+        }
         val address = localAddress()
         advertisedAddress = address.ifEmpty { null }
         Native.start(
@@ -115,6 +121,13 @@ class MainActivity : NativeActivity() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             Native.setCameraInfo(cameraInfo())
         }
+        val audioGranted = hasAudioPermission()
+        if (audioGranted) {
+            audioPermissionKnown = true
+            Native.setAudioPermission(true)
+        } else if (audioPermissionKnown) {
+            Native.setAudioPermission(false)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -124,22 +137,35 @@ class MainActivity : NativeActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != PERMISSION_REQUEST) return
-        val cameraGranted = permissions.zip(grantResults.toTypedArray()).any { (permission, result) ->
-            permission == Manifest.permission.CAMERA && result == PackageManager.PERMISSION_GRANTED
-        }
-        val audioGranted = permissions.zip(grantResults.toTypedArray()).any { (permission, result) ->
-            permission == Manifest.permission.RECORD_AUDIO && result == PackageManager.PERMISSION_GRANTED
-        }
+        val cameraGranted = permissionGranted(
+            permissions,
+            grantResults,
+            Manifest.permission.CAMERA,
+        )
+        val audioGranted = permissionGranted(
+            permissions,
+            grantResults,
+            Manifest.permission.RECORD_AUDIO,
+        )
+        audioPermissionKnown = true
+        Native.setAudioPermission(audioGranted)
         Native.reportPermissionResult(requestCode, cameraGranted)
         if (cameraGranted) {
             Native.setCameraInfo(cameraInfo())
         }
-        if (!audioGranted) {
-            Commands.reportError(
-                "audio_permission_denied",
-                "Microphone permission denied; grant RECORD_AUDIO to stream audio",
-            )
-        }
+    }
+
+    private fun hasAudioPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun permissionGranted(
+        permissions: Array<out String>,
+        grantResults: IntArray,
+        permission: String,
+    ): Boolean = permissions.indices.any { index ->
+        permissions[index] == permission &&
+            grantResults.getOrNull(index) == PackageManager.PERMISSION_GRANTED
     }
 
     override fun onDestroy() {

@@ -142,6 +142,8 @@ object Commands {
         if (gain.isFinite() && gain >= 0f) {
             audioGain = gain
             CameraService.instance?.setAudioGain(gain)
+        } else {
+            Log.w(TAG, "Ignoring invalid audio gain $gain")
         }
     }
 }

@@ -21,6 +21,10 @@ object Native {
 
     external fun setAudioCapability(supported: Boolean)
 
+    external fun setAudioPermission(granted: Boolean)
+
+    external fun reportAudioCaptureState(active: Boolean)
+
     external fun setCodecConfig(data: ByteArray)
 
     external fun pushAudio(

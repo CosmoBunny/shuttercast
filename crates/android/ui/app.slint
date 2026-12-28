@@ -168,7 +168,14 @@ export component AppWindow inherits Window {
     in-out property <bool> torch: false;
     in-out property <bool> audio-active: false;
     in-out property <bool> audio-muted: false;
+    in-out property <bool> audio-capable: false;
+    in-out property <bool> audio-permission-granted: false;
+    in-out property <bool> audio-capture-active: false;
+    in-out property <string> audio-error: "";
+    in-out property <string> audio-status: "Microphone status…";
+    in-out property <int> audio-status-tone: 0;
     in-out property <string> audio-stats: "";
+    in-out property <string> error-message: "";
     in-out property <[ClientItem]> computers: [];
     in-out property <bool> prompt-visible: false;
     in-out property <string> prompt-name: "";
@@ -256,6 +263,43 @@ export component AppWindow inherits Window {
                 color: #8b93a7;
                 wrap: word-wrap;
                 horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: 10px;
+                height: 18px;
+                Rectangle {
+                    y: 4px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.audio-status-tone == 3 ? #ff6b7a : (root.audio-status-tone == 2 ? #ffb454 : (root.audio-status-tone == 1 ? #3ddc97 : #5d6578));
+                }
+            }
+            Text {
+                text: root.audio-status;
+                font-size: 13px;
+                color: root.audio-status-tone == 3 ? #ff9aa2 : (root.audio-status-tone == 2 ? #ffcf8a : #8b93a7);
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.error-message != "": Rectangle {
+            border-radius: 12px;
+            background: #3a1d22;
+            border-width: 1px;
+            border-color: #7f2f3d;
+            HorizontalLayout {
+                padding: 12px;
+                Text {
+                    text: root.error-message;
+                    font-size: 13px;
+                    color: #ffc2c8;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
             }
         }
         if !root.running: Rectangle {
