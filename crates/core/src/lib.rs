@@ -2,6 +2,7 @@ pub mod clock;
 pub mod control;
 pub mod crypto;
 pub mod discovery;
+pub mod dsp;
 pub mod error;
 pub mod packet;
 pub mod rate;
