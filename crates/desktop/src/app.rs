@@ -11,7 +11,7 @@ use shuttercast_core::discovery::{Browser, DiscoveredDevice};
 use shuttercast_core::receiver::{
     ConnectOptions, PairingDecision, Receiver, ReceiverConfig, ReceiverEvent, ReceiverStats,
 };
-use shuttercast_core::session::{QualityProfile, Transport, VideoCodec, VideoTarget};
+use shuttercast_core::session::{AudioCodec, QualityProfile, Transport, VideoCodec, VideoTarget};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::audio::{self, AudioHandle};
@@ -24,6 +24,7 @@ use crate::{AppWindow, DeviceItem, Options, PairedItem};
 const HISTORY: usize = 60;
 const LOG_LINES: usize = 24;
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(8);
+const AUDIO_BITRATES: [u32; 6] = [16, 24, 32, 48, 64, 96];
 
 struct Session {
     receiver: Receiver,
@@ -59,6 +60,79 @@ fn target_options(targets: &[VideoTarget]) -> Vec<SharedString> {
         .iter()
         .map(|target| SharedString::from(target_label(target)))
         .collect()
+}
+
+fn string_model(values: Vec<String>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(
+        values
+            .into_iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn bool_model(values: Vec<bool>) -> ModelRc<bool> {
+    ModelRc::new(VecModel::from(values))
+}
+
+fn audio_bitrate_labels() -> Vec<SharedString> {
+    AUDIO_BITRATES
+        .iter()
+        .map(|kbps| SharedString::from(format!("{kbps} kbps")))
+        .collect()
+}
+
+fn audio_bitrate_index(kbps: u32) -> usize {
+    AUDIO_BITRATES
+        .iter()
+        .position(|value| *value == kbps)
+        .unwrap_or(2)
+}
+
+fn audio_monitor_modes() -> Vec<(&'static str, &'static str)> {
+    let mut modes = vec![("null", "Null (discard)"), ("file", "WAV file")];
+    if cfg!(target_os = "linux") {
+        modes.push(("virtual", "Virtual microphone"));
+    }
+    if cfg!(feature = "audio-monitor") {
+        modes.push(("device", "Audio device"));
+    }
+    modes
+}
+
+fn audio_monitor_labels() -> Vec<SharedString> {
+    audio_monitor_modes()
+        .into_iter()
+        .map(|(_, label)| SharedString::from(label))
+        .collect()
+}
+
+fn audio_monitor_index(mode: &str) -> usize {
+    audio_monitor_modes()
+        .iter()
+        .position(|(value, _)| *value == mode)
+        .unwrap_or(0)
+}
+
+fn bitrate_labels() -> Vec<SharedString> {
+    BITRATES
+        .iter()
+        .map(|kbps| {
+            if kbps % 1000 == 0 {
+                SharedString::from(format!("{} Mbps", kbps / 1000))
+            } else {
+                SharedString::from(format!("{:.1} Mbps", f64::from(*kbps) / 1000.0))
+            }
+        })
+        .collect()
+}
+
+fn device_detail(device: &DeviceItem) -> String {
+    if device.kind == "usb" {
+        "USB · adb tunnel".to_string()
+    } else {
+        format!("Wi-Fi · {}", device.address)
+    }
 }
 
 fn resolve_target_index(targets: &[VideoTarget], width: u32, height: u32, fps: u32) -> usize {
@@ -123,6 +197,8 @@ pub struct App {
     auto_scan: AtomicBool,
     auto_connect_tried: AtomicBool,
     last_address: Mutex<String>,
+    connected_id: Mutex<String>,
+    pair_code_override: Mutex<Option<String>>,
     usb_identities: Mutex<HashMap<String, String>>,
     active_usb_serial: Mutex<Option<String>>,
     browser: Mutex<Option<Browser>>,
@@ -278,6 +354,8 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
         auto_scan: AtomicBool::new(config.auto_scan),
         auto_connect_tried: AtomicBool::new(false),
         last_address: Mutex::new(config.last_address.clone()),
+        connected_id: Mutex::new(String::new()),
+        pair_code_override: Mutex::new(None),
         usb_identities: Mutex::new(HashMap::new()),
         active_usb_serial: Mutex::new(None),
         browser: Mutex::new(if config.auto_scan {
@@ -315,7 +393,16 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
             .position(|q| *q == config.quality)
             .unwrap_or(2) as i32,
     );
+    ui.set_bitrate_options(ModelRc::new(VecModel::from(bitrate_labels())));
     ui.set_selected_bitrate(config.bitrate_index());
+    ui.set_audio_enabled(config.audio);
+    ui.set_audio_available(false);
+    ui.set_audio_muted(false);
+    ui.set_audio_bitrate_options(ModelRc::new(VecModel::from(audio_bitrate_labels())));
+    ui.set_selected_audio_bitrate(audio_bitrate_index(config.audio_bitrate_kbps) as i32);
+    ui.set_audio_monitor_options(ModelRc::new(VecModel::from(audio_monitor_labels())));
+    ui.set_selected_audio_monitor(audio_monitor_index(&config.audio_monitor) as i32);
+    ui.set_audio_file(config.audio_file.clone().into());
     ui.set_mirror(config.mirror);
     ui.set_auto_connect(config.auto_connect);
     ui.set_auto_scan(config.auto_scan);
@@ -335,6 +422,18 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_connect_requested({
         let app = app.clone();
         move |address| app.connect(address.to_string())
+    });
+    ui.on_connect_with_code_requested({
+        let app = app.clone();
+        move |address, code| {
+            let code = code.to_string();
+            *app.pair_code_override.lock().unwrap() = if code.is_empty() {
+                None
+            } else {
+                Some(code)
+            };
+            app.connect(address.to_string());
+        }
     });
     ui.on_disconnect_requested({
         let app = app.clone();
@@ -428,6 +527,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_auto_scan_changed({
         let app = app.clone();
         move |on| app.auto_scan_changed(on)
+    });
+    ui.on_audio_mute_changed({
+        let app = app.clone();
+        move |muted| app.audio_mute_changed(muted)
     });
     ui.on_settings_requested({
         let app = app.clone();
@@ -567,17 +670,73 @@ impl App {
     }
 
     fn refresh_paired(&self) {
-        let items: Vec<PairedItem> = self
-            .store
-            .trust
-            .paired()
-            .into_iter()
+        let paired = self.store.trust.paired();
+        let devices = self.devices.lock().unwrap().clone();
+        let connected_id = self.connected_id.lock().unwrap().clone();
+        let items: Vec<PairedItem> = paired
+            .iter()
             .map(|device| PairedItem {
-                id: device.id.into(),
-                name: device.name.into(),
+                id: device.id.clone().into(),
+                name: device.name.clone().into(),
             })
             .collect();
-        self.set(move |ui| ui.set_paired(ModelRc::new(VecModel::from(items))));
+
+        let mut known_names = Vec::new();
+        let mut known_ids = Vec::new();
+        let mut known_details = Vec::new();
+        let mut known_addresses = Vec::new();
+        let mut known_kinds = Vec::new();
+        let mut known_available = Vec::new();
+        for device in &paired {
+            if device.id == connected_id {
+                continue;
+            }
+            known_names.push(device.name.clone());
+            known_ids.push(device.id.clone());
+            if let Some(found) = devices.iter().find(|item| item.name == device.name) {
+                known_details.push(device_detail(found));
+                known_addresses.push(found.address.to_string());
+                known_kinds.push(found.kind.to_string());
+                known_available.push(true);
+            } else {
+                known_details.push("Paired · not currently visible".into());
+                known_addresses.push(String::new());
+                known_kinds.push("wifi".into());
+                known_available.push(false);
+            }
+        }
+
+        let paired_names: Vec<&str> = paired.iter().map(|device| device.name.as_str()).collect();
+        let mut scan_names = Vec::new();
+        let mut scan_details = Vec::new();
+        let mut scan_addresses = Vec::new();
+        let mut scan_kinds = Vec::new();
+        for device in &devices {
+            if paired_names
+                .iter()
+                .any(|name| device.name.as_str() == *name)
+            {
+                continue;
+            }
+            scan_names.push(device.name.to_string());
+            scan_details.push(device_detail(device));
+            scan_addresses.push(device.address.to_string());
+            scan_kinds.push(device.kind.to_string());
+        }
+
+        self.set(move |ui| {
+            ui.set_paired(ModelRc::new(VecModel::from(items)));
+            ui.set_known_names(string_model(known_names));
+            ui.set_known_ids(string_model(known_ids));
+            ui.set_known_details(string_model(known_details));
+            ui.set_known_addresses(string_model(known_addresses));
+            ui.set_known_kinds(string_model(known_kinds));
+            ui.set_known_available(bool_model(known_available));
+            ui.set_scan_names(string_model(scan_names));
+            ui.set_scan_details(string_model(scan_details));
+            ui.set_scan_addresses(string_model(scan_addresses));
+            ui.set_scan_kinds(string_model(scan_kinds));
+        });
     }
 
     async fn refresh_devices(self: &Arc<Self>) {
@@ -671,6 +830,7 @@ impl App {
             *current = items.clone();
         }
         self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
+        self.refresh_paired();
 
         let idle = self.session.lock().unwrap().is_none();
         if idle
@@ -702,15 +862,19 @@ impl App {
         }
         if self.session.lock().unwrap().is_some() {
             self.connecting.store(false, Ordering::Release);
+            self.pair_code_override.lock().unwrap().take();
             return;
         }
         if usb::serial_from_identity(&target).is_none() && target.parse::<SocketAddr>().is_err() {
             self.connecting.store(false, Ordering::Release);
+            self.pair_code_override.lock().unwrap().take();
             self.status("That address is not valid. Use host:port, for example 192.168.1.20:4747.");
             return;
         }
-        self.set(|ui| {
+        let target_ui = SharedString::from(target.as_str());
+        self.set(move |ui| {
             ui.set_connecting(true);
+            ui.set_connecting_target(target_ui);
             ui.set_status("Connecting…".into());
         });
         self.log(format!("Connecting to {target}"));
@@ -719,12 +883,14 @@ impl App {
         self.handle.spawn(async move {
             if let Err(err) = app.establish_target(target).await {
                 tracing::warn!(%err, "cannot start the stream");
+                app.pair_code_override.lock().unwrap().take();
                 app.status(format!("{err}"));
                 app.log(format!("Connection failed: {err}"));
             }
             app.connecting.store(false, Ordering::Relaxed);
             app.set(|ui| {
                 ui.set_connecting(false);
+                ui.set_connecting_target("".into());
                 ui.set_pairing_visible(false);
             });
             drop(guard);
@@ -788,7 +954,12 @@ impl App {
         *self.pairing.lock().unwrap() = Some(decision_tx);
         let ui = self.ui.clone();
         let accept_new = self.accept_new;
-        let pair_code = self.pair_code.clone();
+        let pair_code = self
+            .pair_code_override
+            .lock()
+            .unwrap()
+            .take()
+            .or_else(|| self.pair_code.clone());
         let audio_config = config.audio_config();
         let audio_enabled = audio_config.is_some();
         let options = ConnectOptions {
@@ -824,9 +995,15 @@ impl App {
         .await;
         *self.pairing.lock().unwrap() = None;
         let mut receiver = connected?;
+        let hello = receiver.hello().clone();
+        *self.connected_id.lock().unwrap() = hello.device_id.clone();
+        let audio_available = hello.audio.iter().any(|capability| {
+            capability.codec == AudioCodec::Opus
+                && capability.sample_rate == 48_000
+                && capability.channels == 1
+        });
         self.refresh_paired();
 
-        let hello = receiver.hello().clone();
         let camera_targets: Vec<Vec<VideoTarget>> = hello
             .cameras
             .iter()
@@ -908,6 +1085,8 @@ impl App {
             .map(|camera| SharedString::from(camera.label.as_str()))
             .collect();
         let name = SharedString::from(hello.device_name.as_str());
+        let connected_id = SharedString::from(hello.device_id.as_str());
+        let connected_address = SharedString::from(identity.as_str());
         let transport = SharedString::from(match transport {
             Transport::Udp => "Wi-Fi",
             Transport::Usb => "USB",
@@ -928,10 +1107,15 @@ impl App {
             updating.store(true, Ordering::SeqCst);
             ui.set_streaming(true);
             ui.set_connecting(false);
+            ui.set_connecting_target("".into());
             ui.set_pairing_visible(false);
             ui.set_can_reconnect(true);
             ui.set_device_name(name);
+            ui.set_connected_id(connected_id);
+            ui.set_connected_address(connected_address);
             ui.set_transport_label(transport);
+            ui.set_audio_available(audio_available);
+            ui.set_audio_muted(false);
             ui.set_status("Streaming".into());
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
             ui.set_selected_camera(0);
@@ -1001,7 +1185,9 @@ impl App {
                         app.log(format!("The phone reported {code}: {message}"));
                     }
                     ReceiverEvent::CameraState(state) => app.apply_camera_state(state),
-                    ReceiverEvent::AudioState(_) => {}
+                    ReceiverEvent::AudioState(state) => {
+                        app.set(move |ui| ui.set_audio_muted(state.muted));
+                    }
                     ReceiverEvent::SenderStats(_) | ReceiverEvent::StreamStarted { .. } => {}
                 }
             }
@@ -1035,11 +1221,18 @@ impl App {
         // G07: allow auto-connect to retry after a disconnect/failed stream.
         self.auto_connect_tried.store(false, Ordering::Relaxed);
         self.camera_index.store(0, Ordering::Relaxed);
+        *self.connected_id.lock().unwrap() = String::new();
         self.set(|ui| {
             ui.set_streaming(false);
             ui.set_fullscreen(false);
+            ui.set_connecting_target("".into());
+            ui.set_connected_id("".into());
+            ui.set_connected_address("".into());
+            ui.set_audio_available(false);
+            ui.set_audio_muted(false);
             ui.set_camera_names(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
         });
+        self.refresh_paired();
     }
 
     fn decide(&self, decision: PairingDecision) {
@@ -1134,6 +1327,10 @@ impl App {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
+        let audio_enabled = ui.get_audio_enabled();
+        let selected_audio_bitrate = ui.get_selected_audio_bitrate().max(0) as usize;
+        let selected_audio_monitor = ui.get_selected_audio_monitor().max(0) as usize;
+        let audio_file = ui.get_audio_file().to_string();
         let mut config = self.config.lock().unwrap();
         let targets = self.targets.lock().unwrap().clone();
         let target = targets
@@ -1154,6 +1351,15 @@ impl App {
             .get(ui.get_selected_bitrate().max(0) as usize)
             .copied()
             .unwrap_or(4000);
+        let audio_bitrate = AUDIO_BITRATES
+            .get(selected_audio_bitrate)
+            .copied()
+            .unwrap_or(config.audio_bitrate_kbps);
+        let monitor_modes = audio_monitor_modes();
+        let audio_monitor = monitor_modes
+            .get(selected_audio_monitor)
+            .map(|(mode, _)| (*mode).to_string())
+            .unwrap_or_else(|| config.audio_monitor.clone());
         let (width, height, fps) = (target.width, target.height, target.fps);
         let stream_changed = (
             config.width,
@@ -1162,14 +1368,29 @@ impl App {
             config.bitrate_kbps,
             config.quality,
         ) != (width, height, fps, bitrate, quality);
+        let audio_changed = (
+            config.audio,
+            config.audio_bitrate_kbps,
+            config.audio_monitor.as_str(),
+            config.audio_file.as_str(),
+        ) != (
+            audio_enabled,
+            audio_bitrate,
+            audio_monitor.as_str(),
+            audio_file.as_str(),
+        );
         config.width = width;
         config.height = height;
         config.fps = fps;
         config.bitrate_kbps = bitrate;
         config.quality = quality;
+        config.audio = audio_enabled;
+        config.audio_bitrate_kbps = audio_bitrate;
+        config.audio_monitor = audio_monitor;
+        config.audio_file = audio_file;
         let _ = self.store.save(&config);
         drop(config);
-        if stream_changed {
+        if stream_changed || audio_changed {
             let address = self
                 .session
                 .lock()
@@ -1177,13 +1398,32 @@ impl App {
                 .as_ref()
                 .map(|session| session.address.clone());
             if let Some(address) = address {
-                self.log(format!(
-                    "Restarting the stream at {width}×{height}, {fps} fps, {} quality",
-                    quality.label()
-                ));
+                if stream_changed {
+                    self.log(format!(
+                        "Restarting the stream at {width}×{height}, {fps} fps, {} quality",
+                        quality.label()
+                    ));
+                } else {
+                    self.log("Restarting the stream with updated audio settings");
+                }
                 self.teardown();
                 self.connect(address);
             }
+        }
+    }
+
+    fn audio_mute_changed(&self, muted: bool) {
+        let sent = {
+            let session = self.session.lock().unwrap();
+            session
+                .as_ref()
+                .is_some_and(|session| session.receiver.set_audio_mute(muted).is_ok())
+        };
+        if sent {
+            self.set(move |ui| ui.set_audio_muted(muted));
+            self.log(format!("Audio {}", if muted { "muted" } else { "unmuted" }));
+        } else {
+            self.set(move |ui| ui.set_audio_muted(!muted));
         }
     }
 
@@ -1350,6 +1590,7 @@ impl App {
             current.clone()
         };
         self.set(move |ui| ui.set_devices(ModelRc::new(VecModel::from(items))));
+        self.refresh_paired();
     }
 
     fn auto_scan_changed(self: &Arc<Self>, on: bool) {

@@ -136,8 +136,30 @@ export component AppWindow inherits Window {
     in-out property <int> selected-target: 0;
     in-out property <[string]> quality-options: [];
     in-out property <int> selected-quality: 2;
+    in-out property <[string]> bitrate-options: ["1.5 Mbps", "4 Mbps", "8 Mbps", "12 Mbps"];
     in-out property <int> selected-bitrate: 1;
     in-out property <int> selected-vcam-format: 0;
+    in-out property <bool> audio-enabled: false;
+    in-out property <bool> audio-available: false;
+    in-out property <bool> audio-muted: false;
+    in-out property <[string]> audio-bitrate-options: ["16 kbps", "24 kbps", "32 kbps", "48 kbps", "64 kbps", "96 kbps"];
+    in-out property <int> selected-audio-bitrate: 2;
+    in-out property <[string]> audio-monitor-options: ["Null (discard)", "WAV file", "Virtual microphone"];
+    in-out property <int> selected-audio-monitor: 0;
+    in-out property <string> audio-file: "";
+    in-out property <string> connected-id: "";
+    in-out property <string> connected-address: "";
+    in-out property <string> connecting-target: "";
+    in-out property <[string]> known-names: [];
+    in-out property <[string]> known-ids: [];
+    in-out property <[string]> known-details: [];
+    in-out property <[string]> known-addresses: [];
+    in-out property <[string]> known-kinds: [];
+    in-out property <[bool]> known-available: [];
+    in-out property <[string]> scan-names: [];
+    in-out property <[string]> scan-details: [];
+    in-out property <[string]> scan-addresses: [];
+    in-out property <[string]> scan-kinds: [];
     in-out property <bool> show-logs: true;
     in-out property <int> selected-camera: 0;
     in-out property <[string]> camera-names: [];
@@ -156,6 +178,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-visible: false;
 
     callback connect-requested(string);
+    callback connect-with-code-requested(string, string);
     callback disconnect-requested();
     callback reconnect-requested();
     callback pairing-accepted(string);
@@ -176,6 +199,7 @@ export component AppWindow inherits Window {
     callback forget-cancelled();
     callback auto-connect-changed(bool);
     callback auto-scan-changed(bool);
+    callback audio-mute-changed(bool);
     callback copy-diagnostics();
     callback about-requested();
     callback about-closed();
@@ -814,22 +838,57 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         version: root.version;
+        target-options: root.target-options;
+        selected-target <=> root.selected-target;
         quality-options: root.quality-options;
         selected-quality <=> root.selected-quality;
+        bitrate-options: root.bitrate-options;
+        selected-bitrate <=> root.selected-bitrate;
+        audio-enabled <=> root.audio-enabled;
+        audio-available: root.audio-available;
+        audio-muted <=> root.audio-muted;
+        audio-bitrate-options: root.audio-bitrate-options;
+        selected-audio-bitrate <=> root.selected-audio-bitrate;
+        audio-monitor-options: root.audio-monitor-options;
+        selected-audio-monitor <=> root.selected-audio-monitor;
+        audio-file <=> root.audio-file;
         vcam-name: root.vcam-name;
         selected-vcam-format <=> root.selected-vcam-format;
         camera-names: root.camera-names;
         selected-camera <=> root.selected-camera;
         connected: root.streaming;
+        connecting: root.connecting;
+        device-name: root.device-name;
+        connected-id: root.connected-id;
+        connected-address: root.connected-address;
+        connecting-target: root.connecting-target;
+        transport-label: root.transport-label;
+        latency: root.latency;
+        fps: root.fps;
+        bitrate: root.bitrate;
+        loss: root.loss;
+        known-names: root.known-names;
+        known-ids: root.known-ids;
+        known-details: root.known-details;
+        known-addresses: root.known-addresses;
+        known-kinds: root.known-kinds;
+        known-available: root.known-available;
+        scan-names: root.scan-names;
+        scan-details: root.scan-details;
+        scan-addresses: root.scan-addresses;
+        scan-kinds: root.scan-kinds;
         auto-connect <=> root.auto-connect;
         auto-scan <=> root.auto-scan;
         closed => { root.settings-closed(); }
+        connect-requested(address) => { root.connect-requested(address); }
+        connect-with-code-requested(address, code) => { root.connect-with-code-requested(address, code); }
+        disconnect-requested() => { root.disconnect-requested(); }
+        refresh-requested() => { root.refresh-requested(); }
+        forget-requested(id) => { root.forget-requested(id); }
         auto-connect-changed(on) => { root.auto-connect-changed(on); }
         auto-scan-changed(on) => { root.auto-scan-changed(on); }
-        height-changed(index) => { root.settings-changed(); }
-        width-changed(index) => { root.settings-changed(); }
-        fps-changed(index) => { root.settings-changed(); }
-        quality-changed(index) => { root.settings-changed(); }
+        settings-changed() => { root.settings-changed(); }
+        audio-mute-changed(muted) => { root.audio-mute-changed(muted); }
         camera-changed(index) => { root.camera-changed(index); }
         vcam-format-changed(index) => { root.vcam-format-changed(index); }
     }
