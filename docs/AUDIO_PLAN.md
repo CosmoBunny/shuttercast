@@ -1,9 +1,11 @@
 # Audio integration plan (0.2)
 
-Status: planned. Protocol v2 reserves the audio message/session surface but
-`StartStream.audio` is rejected by the current sender. The goal is low-latency
-one-way phone microphone audio to the desktop (virtual microphone / monitoring),
-using Opus with the same authenticated transport as video.
+Status: implemented core/protocol + Android sender + desktop Opus decode/output
+(default audio disabled; `--audio on` enables it). Virtual microphone sink and
+full DSP effects runtime remain follow-up work. The goal is low-latency
+one-way phone microphone audio to the desktop (monitor/WAV/null today,
+virtual microphone device later), using Opus with the same authenticated
+transport as video.
 
 ## Goals & non-goals
 
