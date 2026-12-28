@@ -1,3 +1,6 @@
+import { ScrollView } from "std-widgets.slint";
+import { AudioPage } from "audio_page.slint";
+
 // Scratch preview — connected "blob" settings menu (Vadadee exact).
 // One continuous animated Path describes the content pane + active tab as a
 // single surface with curved shoulders, no internal divider and no seams.
@@ -343,7 +346,7 @@ component MiniToggle inherits Rectangle {
 
 
 
-component AudioPage inherits Rectangle {
+export component AudioPageControls inherits Rectangle {
     in property <bool> active: true;
     in property <bool> connected: false;
     in property <bool> audio-available: false;
@@ -1998,6 +2001,62 @@ export component SettingsWindow inherits Rectangle {
     in-out property <[string]> audio-monitor-options: ["Null (discard)", "WAV file", "Virtual microphone"];
     in-out property <int> selected-audio-monitor: 0;
     in-out property <string> audio-file: "";
+    in-out property <[string]> height-options: ["1080p", "960p", "900p", "720p", "600p", "576p", "540p", "480p", "288p", "240p", "144p"];
+    in-out property <int> selected-height: 0;
+    in-out property <[string]> width-options: ["1920p", "1440p"];
+    in-out property <int> selected-width: 0;
+    in-out property <[string]> fps-options: ["15 FPS", "24 FPS", "30 FPS", "60 FPS"];
+    in-out property <int> selected-fps: 3;
+
+    function parsed_px(label: string, fallback: int) -> int {
+        return label == "1920p" ? 1920 : label == "1600p" ? 1600 : label == "1440p" ? 1440
+             : label == "1280p" ? 1280 : label == "1080p" ? 1080 : label == "960p" ? 960
+             : label == "900p" ? 900 : label == "800p" ? 800 : label == "720p" ? 720
+             : label == "640p" ? 640 : label == "600p" ? 600 : label == "576p" ? 576
+             : label == "540p" ? 540 : label == "480p" ? 480 : label == "352p" ? 352
+             : label == "320p" ? 320 : label == "288p" ? 288 : label == "240p" ? 240
+             : label == "176p" ? 176 : label == "144p" ? 144 : fallback;
+    }
+    function widths_for_height(h: int) -> [string] {
+        return h == 1080 ? ["1920p", "1440p"]
+             : h == 960 ? ["1280p"]
+             : h == 900 ? ["1600p"]
+             : h == 720 ? ["1600p", "1280p"]
+             : h == 600 ? ["800p"]
+             : h == 576 ? ["1280p"]
+             : h == 540 ? ["960p"]
+             : h == 480 ? ["800p", "720p", "640p"]
+             : h == 288 ? ["352p"]
+             : h == 240 ? ["320p"]
+             : h == 144 ? ["176p"]
+             : [];
+    }
+    function fps_for_size(w: int, h: int) -> [string] {
+        return (w == 1280 && h == 720) || (w == 720 && h == 480) || (w == 640 && h == 480)
+            ? ["15 FPS", "24 FPS", "30 FPS", "60 FPS", "120 FPS"]
+            : (h == 1080 && (w == 1920 || w == 1440))
+                ? ["15 FPS", "24 FPS", "30 FPS", "60 FPS"]
+                : ["15 FPS", "24 FPS", "30 FPS"];
+    }
+    function default_fps_index(values: [string]) -> int {
+        return values.length > 3 ? 3 : 2;
+    }
+    function rebuild_for_height(index: int) {
+        root.selected-height = index;
+        let h = root.parsed_px(root.height-options[index], 1080);
+        root.width-options = root.widths_for_height(h);
+        root.selected-width = 0;
+        let w = root.parsed_px(root.width-options[0], 1920);
+        root.fps-options = root.fps_for_size(w, h);
+        root.selected-fps = root.default_fps_index(root.fps-options);
+    }
+    function rebuild_for_width(index: int) {
+        root.selected-width = index;
+        let w = root.parsed_px(root.width-options[index], 1920);
+        let h = root.parsed_px(root.height-options[root.selected-height], 1080);
+        root.fps-options = root.fps_for_size(w, h);
+        root.selected-fps = root.default_fps_index(root.fps-options);
+    }
 
     // Animated numeric coordinate of the active tab's top edge, in the
     // outer window's coordinate space. Path command elements bind directly
@@ -2206,7 +2265,7 @@ export component SettingsWindow inherits Rectangle {
             font-weight: 400;
         }
 
-        // ---- Quality page: real backend target, quality, and bitrate ----
+        // ---- Quality page (matches mockup: width / height / FPS / quality) ----
         if root.active-tab == 3: Rectangle {
             x: 0px; y: 0px;
             width: parent.width; height: parent.height;
@@ -2215,8 +2274,18 @@ export component SettingsWindow inherits Rectangle {
                 x: 226.591px; y: 24.302px;
                 height: 54.161px;
                 vertical-alignment: center;
-                text: "Video Target";
+                text: "Resolution";
                 color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+            Text {
+                x: 685.054px; y: 24.302px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "x";
+                color: #f2f3f9;
                 font-family: "Orbitron";
                 font-size: 22px;
                 font-weight: 400;
@@ -2227,7 +2296,22 @@ export component SettingsWindow inherits Rectangle {
                 background: #5a5d66;
             }
             Text {
-                x: 226.591px; y: 98.476px;
+                x: 223.260px; y: 98.476px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "Frame Rate";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+            Rectangle {
+                x: 228.762px; y: 165.359px;
+                width: 675.495px; height: 1px;
+                background: #5a5d66;
+            }
+            Text {
+                x: 226.591px; y: 174.476px;
                 height: 54.161px;
                 vertical-alignment: center;
                 text: "Quality";
@@ -2236,54 +2320,43 @@ export component SettingsWindow inherits Rectangle {
                 font-size: 22px;
                 font-weight: 400;
             }
-            Rectangle {
-                x: 226.591px; y: 165.359px;
-                width: 675.495px; height: 1px;
-                background: #5a5d66;
-            }
-            Text {
-                x: 226.591px; y: 174.476px;
-                height: 54.161px;
-                vertical-alignment: center;
-                text: "Bitrate";
-                color: #ffffff;
-                font-family: "Orbitron";
-                font-size: 22px;
-                font-weight: 400;
-            }
-            Rectangle {
-                x: 226.591px; y: 241.529px;
-                width: 675.495px; height: 1px;
-                background: #5a5d66;
-            }
 
             MenuDropdown {
                 x: 492.436px; y: 24.302px;
-                width: 402.169px; height: 54.161px;
+                width: 174.807px; height: 54.161px;
                 text-x: 15.024px;
-                text-size: 18px;
                 menu-id: 1;
                 open-menu <=> root.open-menu;
-                model: root.target-options;
-                current-index <=> root.selected-target;
-                changed(index) => { root.settings-changed(); }
+                model: root.width-options;
+                current-index <=> root.selected-width;
+                changed(index) => { root.rebuild_for_width(index); root.settings-changed(); }
+            }
+            MenuDropdown {
+                x: 719.798px; y: 25.456px;
+                width: 174.807px; height: 54.161px;
+                text-x: 15.024px;
+                menu-id: 2;
+                open-menu <=> root.open-menu;
+                model: root.height-options;
+                current-index <=> root.selected-height;
+                changed(index) => { root.rebuild_for_height(index); root.settings-changed(); }
             }
             MenuDropdown {
                 x: 696.005px; y: 98.476px;
                 width: 198.273px; height: 54.161px;
-                menu-id: 2;
+                menu-id: 3;
                 open-menu <=> root.open-menu;
-                model: root.quality-options;
-                current-index <=> root.selected-quality;
+                model: root.fps-options;
+                current-index <=> root.selected-fps;
                 changed(index) => { root.settings-changed(); }
             }
             MenuDropdown {
                 x: 696.005px; y: 174.476px;
                 width: 198.273px; height: 54.161px;
-                menu-id: 3;
+                menu-id: 4;
                 open-menu <=> root.open-menu;
-                model: root.bitrate-options;
-                current-index <=> root.selected-bitrate;
+                model: root.quality-options;
+                current-index <=> root.selected-quality;
                 changed(index) => { root.settings-changed(); }
             }
         }
@@ -2323,18 +2396,6 @@ export component SettingsWindow inherits Rectangle {
                 active: true;
                 width: parent.width;
                 height: parent.height;
-                connected: root.connected;
-                audio-available: root.audio-available;
-                audio-enabled <=> root.audio-enabled;
-                audio-muted <=> root.audio-muted;
-                bitrate-options: root.audio-bitrate-options;
-                selected-bitrate <=> root.selected-audio-bitrate;
-                monitor-options: root.audio-monitor-options;
-                selected-monitor <=> root.selected-audio-monitor;
-                audio-file <=> root.audio-file;
-                open-menu <=> root.open-menu;
-                audio-settings-changed() => { root.settings-changed(); }
-                audio-mute-changed(muted) => { root.audio-mute-changed(muted); }
             }
         }
 
@@ -2387,15 +2448,41 @@ export component SettingsWindow inherits Rectangle {
 
         DropdownOverlay {
             x: 492.436px; y: 82.463px;
-            width: 402.169px; height: min(root.target-options.length * 44px + 12px, parent.height - self.y - 12px);
+            width: 174.807px; height: min(root.width-options.length * 44px + 12px, parent.height - self.y - 12px);
             menu-id: 1;
             open-menu <=> root.open-menu;
-            model: root.target-options;
-            current-index <=> root.selected-target;
+            model: root.width-options;
+            current-index <=> root.selected-width;
+            changed(index) => { root.rebuild_for_width(index); root.settings-changed(); }
+        }
+        DropdownOverlay {
+            x: 719.798px; y: 83.617px;
+            width: 174.807px; height: min(root.height-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 2;
+            open-menu <=> root.open-menu;
+            model: root.height-options;
+            current-index <=> root.selected-height;
+            changed(index) => { root.rebuild_for_height(index); root.settings-changed(); }
+        }
+        DropdownOverlay {
+            x: 696.005px; y: 156.637px;
+            width: 198.273px; height: min(root.fps-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 3;
+            open-menu <=> root.open-menu;
+            model: root.fps-options;
+            current-index <=> root.selected-fps;
             changed(index) => { root.settings-changed(); }
         }
         DropdownOverlay {
-            x: 409.151px; y: 288px;
+            x: 696.005px; y: 232.637px;
+            width: 198.273px; height: min(root.quality-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 4;
+            open-menu <=> root.open-menu;
+            model: root.quality-options;
+            current-index <=> root.selected-quality;
+            changed(index) => { root.settings-changed(); }
+        }
+        DropdownOverlay { x: 409.151px; y: 288px;
             width: 116px; height: min(root.vcam-format-options.length * 44px + 12px, parent.height - self.y - 12px);
             menu-id: 5;
             open-up: true;
@@ -2403,24 +2490,6 @@ export component SettingsWindow inherits Rectangle {
             model: root.vcam-format-options;
             current-index <=> root.selected-vcam-format;
             changed(index) => { root.vcam-format-changed(index); }
-        }
-        DropdownOverlay {
-            x: 696.005px; y: 156.637px;
-            width: 198.273px; height: min(root.quality-options.length * 44px + 12px, parent.height - self.y - 12px);
-            menu-id: 2;
-            open-menu <=> root.open-menu;
-            model: root.quality-options;
-            current-index <=> root.selected-quality;
-            changed(index) => { root.settings-changed(); }
-        }
-        DropdownOverlay {
-            x: 696.005px; y: 232.637px;
-            width: 198.273px; height: min(root.bitrate-options.length * 44px + 12px, parent.height - self.y - 12px);
-            menu-id: 3;
-            open-menu <=> root.open-menu;
-            model: root.bitrate-options;
-            current-index <=> root.selected-bitrate;
-            changed(index) => { root.settings-changed(); }
         }
         DropdownOverlay {
             x: 672.564px; y: 169px;
