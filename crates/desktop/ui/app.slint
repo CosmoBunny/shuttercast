@@ -100,38 +100,38 @@ component LinkTile inherits Rectangle {
 
 component FlashlightGlyph inherits Rectangle {
     in property <color> tint: #ffffff;
-    width: 62px;
-    height: 62px;
+    width: 36px;
+    height: 36px;
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 62;
-        viewbox-height: 62;
+        viewbox-width: 36;
+        viewbox-height: 36;
         fit: fill;
-        commands: "M 15 3 L 47 3 L 47 17 L 38 28 L 38 58 L 24 58 L 24 28 L 15 17 Z";
+        commands: "M 8.7 1.7 L 27.3 1.7 L 27.3 9.9 L 22.1 16.3 L 22.1 33.7 L 13.9 33.7 L 13.9 16.3 L 8.7 9.9 Z";
         fill: transparent;
         stroke: root.tint;
-        stroke-width: 5px;
+        stroke-width: 3px;
         stroke-line-join: miter;
     }
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 62;
-        viewbox-height: 62;
+        viewbox-width: 36;
+        viewbox-height: 36;
         fit: fill;
-        commands: "M 17 11 L 45 11";
+        commands: "M 9.9 6.4 L 26.1 6.4";
         fill: transparent;
         stroke: root.tint;
-        stroke-width: 5px;
+        stroke-width: 3px;
         stroke-line-cap: butt;
     }
     Rectangle {
-        x: 27px;
-        y: 36px;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
+        x: 15.7px;
+        y: 20.7px;
+        width: 4.6px;
+        height: 4.6px;
+        border-radius: 2.3px;
         background: root.tint;
     }
 }
@@ -139,49 +139,49 @@ component FlashlightGlyph inherits Rectangle {
 component MicrophoneGlyph inherits Rectangle {
     in property <color> tint: #ffffff;
     in property <bool> off: false;
-    width: 56px;
-    height: 56px;
+    width: 32px;
+    height: 32px;
     Rectangle {
-        x: 22px;
-        y: 4px;
-        width: 12px;
-        height: 21px;
-        border-radius: 6px;
-        border-width: 4px;
+        x: 12px;
+        y: 2px;
+        width: 8px;
+        height: 13px;
+        border-radius: 4px;
+        border-width: 2.5px;
         border-color: root.tint;
         background: transparent;
     }
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 56;
-        viewbox-height: 56;
+        viewbox-width: 32;
+        viewbox-height: 32;
         fit: fill;
-        commands: "M 12 26 L 12 29 A 16 16 0 0 0 44 29 L 44 26 M 28 45 L 28 52";
+        commands: "M 7 15 L 7 17 A 9 9 0 0 0 25 17 L 25 15 M 16 26 L 16 30";
         fill: transparent;
         stroke: root.tint;
-        stroke-width: 4.5px;
+        stroke-width: 2.5px;
         stroke-line-cap: round;
         stroke-line-join: round;
     }
     if root.off: Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 56;
-        viewbox-height: 56;
+        viewbox-width: 32;
+        viewbox-height: 32;
         fit: fill;
-        commands: "M 8 4 L 48 52";
+        commands: "M 4.5 2.5 L 27.5 29.5";
         fill: transparent;
         stroke: root.tint;
-        stroke-width: 5px;
+        stroke-width: 3px;
         stroke-line-cap: butt;
     }
 }
 
 component GearGlyph inherits Rectangle {
     in property <color> tint: #ffffff;
-    width: 68.63px;
-    height: 68.63px;
+    width: 40px;
+    height: 40px;
     Path {
         width: parent.width;
         height: parent.height;
@@ -191,16 +191,16 @@ component GearGlyph inherits Rectangle {
         commands: "M 55.10 25.70 L 63.76 28.59 L 63.76 40.04 L 55.10 42.93 L 59.19 51.09 L 51.09 59.19 L 42.93 55.10 L 40.04 63.76 L 28.59 63.76 L 25.70 55.10 L 17.54 59.19 L 9.44 51.09 L 13.53 42.93 L 4.87 40.04 L 4.87 28.59 L 13.53 25.70 L 9.44 17.54 L 17.54 9.44 L 25.70 13.53 L 28.59 4.87 L 40.04 4.87 L 42.93 13.53 L 51.09 9.44 L 59.19 17.54 Z";
         fill: transparent;
         stroke: root.tint;
-        stroke-width: 5px;
+        stroke-width: 2.9px;
         stroke-line-cap: round;
         stroke-line-join: round;
     }
     Rectangle {
-        x: (parent.width - 15px) / 2;
-        y: (parent.height - 15px) / 2;
-        width: 15px;
-        height: 15px;
-        border-radius: 7.5px;
+        x: (parent.width - 8.8px) / 2;
+        y: (parent.height - 8.8px) / 2;
+        width: 8.8px;
+        height: 8.8px;
+        border-radius: 4.4px;
         background: root.tint;
     }
 }
@@ -211,10 +211,10 @@ component StreamIconButton inherits Rectangle {
     in property <bool> muted: false;
     callback clicked();
 
-    width: 84.64px;
-    height: 85.44px;
-    border-radius: 20px;
-    border-width: 2px;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    border-width: 1.5px;
     border-color: #ffffff;
     background: root.active ? #ffffff : (touch.has-hover ? #171717 : transparent);
     property <color> tint: root.active ? #000000 : #ffffff;
@@ -257,22 +257,24 @@ component DesktopCanvas inherits Rectangle {
     callback mute-toggled(bool);
     callback settings-requested();
 
-    width: 1280px;
-    height: 720px;
     background: #000000;
 
+    property <float> pw: root.width / 1px;
+    property <float> ph: root.height / 1px;
+    property <float> cut-x: root.pw - 186.0;
+    property <float> notch-y: root.ph - 70.0;
     property <bool> mic-off: root.audio-muted || !root.audio-enabled || !root.audio-available;
     property <bool> has-device-line: root.streaming;
     property <string> status-title: root.streaming ? "Connected"
         : (root.connecting ? "Connecting" : "Offline");
     property <string> status-device: root.device-name == "" ? "Phone" : root.device-name;
 
-    // Full-bleed preview hidden behind the custom viewport mask below.
+    // Full preview hidden behind the custom viewport mask below.
     Rectangle {
-        x: 34.261px;
-        y: 28.547px;
-        width: 1211.477px;
-        height: 662.363px;
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: parent.height - 24px;
         background: #000000;
         clip: true;
         Image {
@@ -285,15 +287,15 @@ component DesktopCanvas inherits Rectangle {
     }
 
     if !root.streaming || !root.video-visible: Text {
-        x: 300px;
-        y: 310px;
-        width: 680px;
-        height: 56px;
+        x: (parent.width - 500px) / 2;
+        y: (parent.height - 32px) / 2;
+        width: 500px;
+        height: 32px;
         text: root.streaming ? "Video hidden"
             : (root.connecting ? "Connecting…" : "Open Settings to connect your phone");
         color: #55585f;
         font-family: "Noto Sans";
-        font-size: 20px;
+        font-size: 15px;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -302,52 +304,85 @@ component DesktopCanvas inherits Rectangle {
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 1280;
-        viewbox-height: 720;
+        viewbox-width: root.pw;
+        viewbox-height: root.ph;
         fit: fill;
-        commands: "M 0 0 L 1280 0 L 1280 720 L 0 720 Z M 74.260 139.721 A 40 40 0 0 0 34.261 179.990 L 34.261 690.015 L 878.145 690.911 A 40 40 0 0 0 918.145 650.953 L 918.145 620.948 A 40 40 0 0 1 958.145 580.834 L 1195.739 580.153 A 50 50 0 0 0 1245.739 530.010 L 1245.739 29.985 L 297.348 28.547 A 40 40 0 0 0 257.348 68.487 L 257.348 98.492 A 40 40 0 0 1 217.349 138.760 Z";
         fill: #000000;
         fill-rule: evenodd;
         stroke: transparent;
+        MoveTo { x: 0.0; y: 0.0; }
+        LineTo { x: root.pw; y: 0.0; }
+        LineTo { x: root.pw; y: root.ph; }
+        LineTo { x: 0.0; y: root.ph; }
+        Close { }
+        MoveTo { x: 30.0; y: 78.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 12.0; y: 96.0; sweep: false; }
+        LineTo { x: 12.0; y: root.ph - 12.0; }
+        LineTo { x: root.cut-x - 18.0; y: root.ph - 12.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: root.cut-x; y: root.ph - 30.0; sweep: false; }
+        LineTo { x: root.cut-x; y: root.notch-y + 18.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: root.cut-x + 18.0; y: root.notch-y; sweep: true; }
+        LineTo { x: root.pw - 34.0; y: root.notch-y; }
+        ArcTo { radius-x: 22.0; radius-y: 22.0; x: root.pw - 12.0; y: root.notch-y - 22.0; sweep: false; }
+        LineTo { x: root.pw - 12.0; y: 12.0; }
+        LineTo { x: 164.0; y: 12.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 146.0; y: 30.0; sweep: false; }
+        LineTo { x: 146.0; y: 60.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 128.0; y: 78.0; sweep: true; }
+        Close { }
     }
 
-    // White 2px viewport outline.
+    // Minimal white viewport outline with equal outer margins.
     Path {
         width: parent.width;
         height: parent.height;
-        viewbox-width: 1280;
-        viewbox-height: 720;
+        viewbox-width: root.pw;
+        viewbox-height: root.ph;
         fit: fill;
-        commands: "M 74.260 139.721 A 40 40 0 0 0 34.261 179.990 L 34.261 690.015 L 878.145 690.911 A 40 40 0 0 0 918.145 650.953 L 918.145 620.948 A 40 40 0 0 1 958.145 580.834 L 1195.739 580.153 A 50 50 0 0 0 1245.739 530.010 L 1245.739 29.985 L 297.348 28.547 A 40 40 0 0 0 257.348 68.487 L 257.348 98.492 A 40 40 0 0 1 217.349 138.760 Z";
         fill: transparent;
         stroke: #ffffff;
-        stroke-width: 2px;
+        stroke-width: 1.5px;
         stroke-line-cap: butt;
         stroke-line-join: miter;
+        MoveTo { x: 30.0; y: 78.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 12.0; y: 96.0; sweep: false; }
+        LineTo { x: 12.0; y: root.ph - 12.0; }
+        LineTo { x: root.cut-x - 18.0; y: root.ph - 12.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: root.cut-x; y: root.ph - 30.0; sweep: false; }
+        LineTo { x: root.cut-x; y: root.notch-y + 18.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: root.cut-x + 18.0; y: root.notch-y; sweep: true; }
+        LineTo { x: root.pw - 34.0; y: root.notch-y; }
+        ArcTo { radius-x: 22.0; radius-y: 22.0; x: root.pw - 12.0; y: root.notch-y - 22.0; sweep: false; }
+        LineTo { x: root.pw - 12.0; y: 12.0; }
+        LineTo { x: 164.0; y: 12.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 146.0; y: 30.0; sweep: false; }
+        LineTo { x: 146.0; y: 60.0; }
+        ArcTo { radius-x: 18.0; radius-y: 18.0; x: 128.0; y: 78.0; sweep: true; }
+        Close { }
     }
 
     // Connection status in the top-left cut-out.
     Text {
-        x: 33.261px;
-        y: 27.985px;
-        width: 222px;
-        height: 46px;
+        x: 12px;
+        y: 10.5px;
+        width: 132px;
+        height: 28px;
         text: root.status-title;
         color: #ffffff;
         font-family: "Noto Sans";
-        font-size: root.streaming ? 40px : 36px;
+        font-size: root.streaming ? 24px : 22px;
         font-weight: 400;
         vertical-alignment: top;
     }
     if root.has-device-line: Text {
-        x: 34.261px;
-        y: 79.673px;
-        width: 110px;
-        height: 46px;
+        x: 12px;
+        y: 41.5px;
+        width: 72px;
+        height: 28px;
         text: root.status-device;
         color: #ffffff;
         font-family: "Noto Sans";
-        font-size: 40px;
+        font-size: 24px;
         font-weight: 400;
         vertical-alignment: top;
         overflow: elide;
@@ -355,42 +390,42 @@ component DesktopCanvas inherits Rectangle {
 
     // Signal strength bars.
     Rectangle {
-        x: 154.35px;
-        y: 106.55px;
-        width: 6.91px;
-        height: 12.12px;
+        x: 86px;
+        y: 61px;
+        width: 4.2px;
+        height: 7px;
         background: root.signal-bars >= 1 ? #6aff6f : #263027;
         opacity: root.streaming ? 1 : 0.35;
     }
     Rectangle {
-        x: 168.17px;
-        y: 101.67px;
-        width: 6.91px;
-        height: 17px;
+        x: 94.4px;
+        y: 58px;
+        width: 4.2px;
+        height: 10px;
         background: root.signal-bars >= 2 ? #6aff6f : #263027;
         opacity: root.streaming ? 1 : 0.35;
     }
     Rectangle {
-        x: 181.99px;
-        y: 93.67px;
-        width: 6.91px;
-        height: 25px;
+        x: 102.8px;
+        y: 53.5px;
+        width: 4.2px;
+        height: 14.5px;
         background: root.signal-bars >= 3 ? #6aff6f : #263027;
         opacity: root.streaming ? 1 : 0.35;
     }
     Rectangle {
-        x: 195.81px;
-        y: 86.67px;
-        width: 6.91px;
-        height: 32px;
+        x: 111.2px;
+        y: 49px;
+        width: 4.2px;
+        height: 19px;
         background: root.signal-bars >= 4 ? #6aff6f : #263027;
         opacity: root.streaming ? 1 : 0.35;
     }
 
-    // Controls in the bottom-right cut-out.
+    // Controls in the bottom-right cut-out with equal 10px inner padding.
     StreamIconButton {
-        x: 940.02px;
-        y: 603.54px;
+        x: parent.width - 176px;
+        y: parent.height - 60px;
         icon: 0;
         active: root.torch;
         clicked => {
@@ -400,8 +435,8 @@ component DesktopCanvas inherits Rectangle {
         }
     }
     StreamIconButton {
-        x: 1050.68px;
-        y: 604.57px;
+        x: parent.width - 118px;
+        y: parent.height - 60px;
         icon: 1;
         muted: root.mic-off;
         clicked => {
@@ -411,8 +446,8 @@ component DesktopCanvas inherits Rectangle {
         }
     }
     StreamIconButton {
-        x: 1161.10px;
-        y: 603.54px;
+        x: parent.width - 60px;
+        y: parent.height - 60px;
         icon: 2;
         clicked => { root.settings-requested(); }
     }
@@ -505,10 +540,6 @@ export component AppWindow inherits Window {
     in-out property <string> forget-name: "";
     in-out property <bool> about-visible: false;
     in-out property <bool> settings-visible: false;
-
-    property <float> canvas-scale: min(root.width / 1280px, root.height / 720px);
-    property <float> canvas-w: 1280.0 * root.canvas-scale;
-    property <float> canvas-h: 720.0 * root.canvas-scale;
 
     callback connect-requested(string);
     callback connect-with-code-requested(string, string);
@@ -1000,13 +1031,10 @@ export component AppWindow inherits Window {
         }
 
         DesktopCanvas {
-            width: 1280px;
-            height: 720px;
-            x: ((root.width / 1px - root.canvas-w) / 2) * 1px;
-            y: ((root.height / 1px - root.canvas-h) / 2) * 1px;
-            transform-origin: { x: 0px, y: 0px };
-            transform-scale-x: root.canvas-scale * 100%;
-            transform-scale-y: root.canvas-scale * 100%;
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
             frame: root.frame;
             streaming: root.streaming;
             connecting: root.connecting;
@@ -1226,6 +1254,7 @@ export component AppWindow inherits Window {
         selected-vcam-format <=> root.selected-vcam-format;
         camera-names: root.camera-names;
         selected-camera <=> root.selected-camera;
+        torch-on: root.torch;
         connected: root.streaming;
         connecting: root.connecting;
         device-name: root.device-name;
@@ -1265,6 +1294,7 @@ export component AppWindow inherits Window {
         audio-input-changed(index) => { root.audio-input-changed(index); }
         camera-changed(index) => { root.camera-changed(index); }
         vcam-format-changed(index) => { root.vcam-format-changed(index); }
+        torch-requested(on) => { root.torch-changed(on); }
     }
 
     if false: Rectangle {

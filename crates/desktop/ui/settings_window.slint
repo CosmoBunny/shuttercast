@@ -292,6 +292,57 @@ component LightModeSwitch inherits Rectangle {
 }
 
 
+component FlashlightSwitch inherits Rectangle {
+    in property <bool> on: false;
+    callback changed(bool);
+
+    width: 144px;
+    height: 36px;
+
+    property <float> selected-pos: root.on ? 1 : 0;
+    animate selected-pos { duration: 420ms; easing: ease-out-back; }
+    property <length> seg-width: (root.width - 6px) / 2;
+
+    Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff;
+        background: #0a0a0b;
+        clip: true;
+
+        Rectangle {
+            x: 5px + root.selected-pos * root.seg-width;
+            y: 4px;
+            width: root.seg-width - 4px;
+            height: parent.height - 8px;
+            border-radius: 14px;
+            background: #ffffff;
+        }
+
+        for label[i] in ["OFF", "ON"]: Rectangle {
+            x: 3px + i * root.seg-width;
+            y: 0px;
+            width: root.seg-width;
+            height: parent.height;
+            background: transparent;
+            TouchArea {
+                clicked => { root.changed(i == 1); }
+            }
+            Text {
+                text: label;
+                color: (i == 1) == root.on ? #050608 : #ffffff;
+                font-family: "Orbitron";
+                font-size: 14px;
+                font-weight: 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 component MiniToggle inherits Rectangle {
     in-out property <bool> checked: true;
     in property <bool> enabled: true;
@@ -569,12 +620,14 @@ component CameraPage inherits Rectangle {
     in-out property <int> light-strip-width: 78;
     in-out property <int> light-strip-count: 3;
     in-out property <int> light-interval-sec: 18;
+    in property <bool> torch-on: false;
     callback camera-changed(int);
     callback light-mode-changed(int);
     callback strip-width-changed(int);
     callback strip-count-changed(int);
     callback interval-changed(int);
     callback vcam-format-changed(int);
+    callback torch-requested(bool);
 
     property <bool> front-facing: root.selected-camera >= 0 && root.selected-camera < root.camera-facings.length
         ? root.camera-facings[root.selected-camera] == "front"
@@ -604,7 +657,7 @@ component CameraPage inherits Rectangle {
     }
     Timer {
         interval: 50ms;
-        running: root.active && root.light-mode == 2;
+        running: root.active && root.front-facing && root.light-mode == 2;
         triggered => {
             root.slide-offset = Math.mod(
                 root.slide-offset + root.band-period / (max(1, root.light-interval-sec) * 20.0),
@@ -671,6 +724,12 @@ component CameraPage inherits Rectangle {
             x: 0px; y: 0px;
             width: 211px; height: 330px;
             opacity: 1 - root.face-alpha;
+            if root.torch-on: Rectangle {
+                x: 16px; y: 97px;
+                width: 26px; height: 26px;
+                border-radius: 13px;
+                background: #ffffff44;
+            }
             Rectangle {
                 x: 22px; y: 103px;
                 width: 14px; height: 14px;
@@ -703,7 +762,7 @@ component CameraPage inherits Rectangle {
         }
 
         // Light ON: solid white region anchored to bottom, height from Strip Width %.
-        if root.solid-alpha > 0.001: Rectangle {
+        if root.front-facing && root.solid-alpha > 0.001: Rectangle {
             x: 9px; y: 9px;
             width: 193px; height: 312px;
             border-radius: 21px;
@@ -721,7 +780,7 @@ component CameraPage inherits Rectangle {
 
         // Light STRIP: continuous full-width bands sliding in a matrix,
         // clipped by the rounded screen well.
-        if root.strip-alpha > 0.001: Rectangle {
+        if root.front-facing && root.strip-alpha > 0.001: Rectangle {
             x: 9px; y: 9px;
             width: 193px; height: 312px;
             border-radius: 21px;
@@ -1043,8 +1102,8 @@ component CameraPage inherits Rectangle {
         }
     }
 
-    // ---- Screen flashlight (front side) ----
-    if root.active: Rectangle {
+    // ---- Screen light (front side): OFF / ON / STRIP ----
+    if root.active && root.front-facing: Rectangle {
         x: 28px;
         y: 146px;
         width: 290px;
@@ -1133,6 +1192,21 @@ component CameraPage inherits Rectangle {
             font-size: 17px;
             font-weight: 400;
             vertical-alignment: center;
+        }
+    }
+
+    // ---- Back-camera flashlight: OFF / ON only, positioned below its label ----
+    if root.active && !root.front-facing: Rectangle {
+        x: 28px;
+        y: 176px;
+        width: 290px;
+        height: 36px;
+
+        FlashlightSwitch {
+            x: 0px; y: 0px;
+            width: 144px; height: 36px;
+            on: root.torch-on;
+            changed(on) => { root.torch-requested(on); }
         }
     }
 
@@ -1971,6 +2045,7 @@ export component SettingsWindow inherits Rectangle {
     in-out property <int> light-strip-width: 78;
     in-out property <int> light-strip-count: 3;
     in-out property <int> light-interval-sec: 18;
+    in property <bool> torch-on: false;
     in-out property <bool> auto-connect: true;
     in-out property <bool> auto-scan: false;
     in-out property <bool> connecting: false;
@@ -2081,6 +2156,7 @@ export component SettingsWindow inherits Rectangle {
     callback strip-width-changed(int);
     callback strip-count-changed(int);
     callback interval-changed(int);
+    callback torch-requested(bool);
     callback auto-connect-changed(bool);
     callback auto-scan-changed(bool);
     callback settings-changed();
@@ -2385,12 +2461,14 @@ export component SettingsWindow inherits Rectangle {
                 light-strip-width <=> root.light-strip-width;
                 light-strip-count <=> root.light-strip-count;
                 light-interval-sec <=> root.light-interval-sec;
+                torch-on: root.torch-on;
                 camera-changed(index) => { root.camera-changed(index); }
                 vcam-format-changed(index) => { root.vcam-format-changed(index); }
                 light-mode-changed(mode) => { root.light-mode-changed(mode); }
                 strip-width-changed(v) => { root.strip-width-changed(v); }
                 strip-count-changed(v) => { root.strip-count-changed(v); }
                 interval-changed(v) => { root.interval-changed(v); }
+                torch-requested(on) => { root.torch-requested(on); }
             }
         }
 
