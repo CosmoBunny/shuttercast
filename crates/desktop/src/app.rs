@@ -14,6 +14,7 @@ use shuttercast_core::receiver::{
 use shuttercast_core::session::{QualityProfile, Transport, VideoCodec, VideoTarget};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use crate::audio::{self, AudioHandle};
 use crate::config::{BITRATES, Config, Store};
 use crate::gpu_preview;
 use crate::pipeline::{self, PipelineHandle, PreviewSlot};
@@ -27,6 +28,7 @@ const PAIRING_TIMEOUT: Duration = Duration::from_secs(8);
 struct Session {
     receiver: Receiver,
     pipeline: PipelineHandle,
+    audio: Option<AudioHandle>,
     address: String,
     cameras: Vec<String>,
     camera_targets: Vec<Vec<VideoTarget>>,
@@ -787,12 +789,14 @@ impl App {
         let ui = self.ui.clone();
         let accept_new = self.accept_new;
         let pair_code = self.pair_code.clone();
+        let audio_config = config.audio_config();
+        let audio_enabled = audio_config.is_some();
         let options = ConnectOptions {
             addr,
             transport,
             media_addr,
             video: video.clone(),
-            audio: None,
+            audio: audio_config,
             timeout: PAIRING_TIMEOUT,
         };
         let receiver_config = ReceiverConfig {
@@ -861,6 +865,16 @@ impl App {
         let mut events = receiver
             .take_events()
             .expect("the receiver has an event queue");
+        let audio = if audio_enabled {
+            receiver.take_audio().map(|audio| {
+                let (sink, label) =
+                    audio::open_configured_sink(&config.audio_monitor, &config.audio_file);
+                tracing::info!(sink = %label, "audio output");
+                audio::spawn(audio::AudioInput { audio, sink })
+            })
+        } else {
+            None
+        };
         let (sinks, label, vcam_format) =
             pipeline::sinks(&config.vcam, None, config.vcam_pixel_format());
         // A fresh stream starts with an empty queue and a fresh one-time delay.
@@ -961,6 +975,7 @@ impl App {
         *self.session.lock().unwrap() = Some(Session {
             receiver,
             pipeline,
+            audio,
             address: identity,
             cameras,
             camera_targets,
@@ -1007,6 +1022,9 @@ impl App {
             );
             session.receiver.close();
             session.pipeline.join();
+            if let Some(audio) = session.audio {
+                audio.join();
+            }
             if let Some(serial) = &session.usb_serial {
                 usb::remove_forwards(serial);
             }

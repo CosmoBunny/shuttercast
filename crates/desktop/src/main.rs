@@ -1,6 +1,7 @@
 slint::include_modules!();
 
 mod app;
+mod audio;
 mod config;
 mod gpu_preview;
 mod pipeline;
@@ -66,6 +67,18 @@ struct Options {
     bitrate: Option<u32>,
     #[arg(long, value_parser = ["udp", "usb"])]
     transport: Option<String>,
+    /// Phone microphone audio: on or off (default off)
+    #[arg(long, value_parser = ["on", "off"])]
+    audio: Option<String>,
+    /// Opus audio bitrate in kbps
+    #[arg(long, value_name = "KBPS")]
+    audio_bitrate: Option<u32>,
+    /// Audio output when enabled: null, file (WAV), or device
+    #[arg(long, value_parser = ["null", "file", "device"])]
+    audio_monitor: Option<String>,
+    /// Write decoded 48 kHz mono PCM to this WAV file (selects --audio-monitor file)
+    #[arg(long, value_name = "PATH")]
+    audio_file: Option<std::path::PathBuf>,
     /// Trust a phone that has not been paired before
     #[arg(long)]
     accept_new: bool,
@@ -123,6 +136,21 @@ fn main() -> Result<()> {
     }
     if let Some(vcam_format) = &options.vcam_format {
         config.vcam_format = vcam_format.clone();
+    }
+    if let Some(audio) = &options.audio {
+        config.audio = audio == "on";
+    }
+    if let Some(bitrate) = options.audio_bitrate {
+        config.audio_bitrate_kbps = bitrate;
+    }
+    if let Some(monitor) = &options.audio_monitor {
+        config.audio_monitor = monitor.clone();
+    }
+    if let Some(file) = &options.audio_file {
+        config.audio_file = file.display().to_string();
+        if options.audio_monitor.is_none() {
+            config.audio_monitor = "file".into();
+        }
     }
 
     if options.list_devices {
@@ -282,12 +310,14 @@ async fn stream_headless(
         tracing::warn!("no output is configured, frames are decoded but not written anywhere");
     }
     tracing::info!(%addr, transport = ?target.transport, virtual_camera = %label, "connecting");
+    let audio_config = config.audio_config();
+    let audio_enabled = audio_config.is_some();
     let connect_options = ConnectOptions {
         addr,
         transport: target.transport,
         media_addr: target.media_addr,
         video: config.video(),
-        audio: None,
+        audio: audio_config,
         timeout: Duration::from_secs(8),
     };
     let receiver_config = ReceiverConfig {
@@ -320,6 +350,16 @@ async fn stream_headless(
     let mut events = receiver
         .take_events()
         .expect("the receiver has an event queue");
+    let audio = if audio_enabled {
+        receiver.take_audio().map(|audio| {
+            let (sink, label) =
+                audio::open_configured_sink(&config.audio_monitor, &config.audio_file);
+            tracing::info!(sink = %label, "audio output");
+            audio::spawn(audio::AudioInput { audio, sink })
+        })
+    } else {
+        None
+    };
     let handle = pipeline::spawn(pipeline::PipelineInput {
         frames,
         codec: app::codec_of(config.video().codec),
@@ -380,6 +420,9 @@ async fn stream_headless(
     }
     receiver.close();
     handle.join();
+    if let Some(audio) = audio {
+        audio.join();
+    }
     Ok(())
 }
 
@@ -441,6 +484,33 @@ mod tests {
                 "{invalid} is not a 6-digit code"
             );
         }
+    }
+
+    #[test]
+    fn cli_parses_audio_options() {
+        let options = Options::try_parse_from([
+            "shuttercast",
+            "--audio",
+            "on",
+            "--audio-bitrate",
+            "48",
+            "--audio-monitor",
+            "file",
+            "--audio-file",
+            "mic.wav",
+        ])
+        .unwrap();
+        let options2 = Options::try_parse_from(["shuttercast", "--audio", "off"]).unwrap();
+        assert_eq!(options2.audio.as_deref(), Some("off"));
+        assert_eq!(options.audio.as_deref(), Some("on"));
+        assert_eq!(options.audio_bitrate, Some(48));
+        assert_eq!(options.audio_monitor.as_deref(), Some("file"));
+        assert_eq!(
+            options.audio_file.as_deref(),
+            Some(std::path::Path::new("mic.wav"))
+        );
+        assert!(Options::try_parse_from(["shuttercast", "--audio", "maybe"]).is_err());
+        assert!(Options::try_parse_from(["shuttercast", "--audio-monitor", "speaker"]).is_err());
     }
 
     #[test]
