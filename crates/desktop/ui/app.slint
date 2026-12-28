@@ -247,10 +247,9 @@ export component AppWindow inherits Window {
             return reject;
         }
         HorizontalLayout {
-            visible: false;
             width: parent.width;
             height: parent.height;
-            if !root.fullscreen: Rectangle {
+            if false: Rectangle {
                 width: 300px;
             background: #12151c;
             VerticalLayout {
@@ -427,9 +426,10 @@ export component AppWindow inherits Window {
         }
 
         VerticalLayout {
+            horizontal-stretch: 1;
             padding: 20px;
             spacing: 12px;
-            if !root.fullscreen: HorizontalLayout {
+            if false: HorizontalLayout {
                 VerticalLayout {
                     // Status header: only invalidates on the 1 Hz heartbeat or connection changes.
                     cache-rendering-hint: true;
@@ -513,7 +513,7 @@ export component AppWindow inherits Window {
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "1. Press Start on the phone   2. Pick it in the list   3. Enter the code shown on the phone";
+                        text: "Open Settings to connect your phone";
                         color: #5d6578;
                         font-size: 13px;
                         horizontal-alignment: center;
@@ -562,7 +562,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.streaming: HorizontalLayout {
+            if false: HorizontalLayout {
                 // Camera/chip/slider toolbar: user-driven state only, no video or per-frame properties.
                 cache-rendering-hint: true;
                 spacing: 8px;
@@ -623,7 +623,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.streaming && !root.fullscreen: HorizontalLayout {
+            if false: HorizontalLayout {
                 spacing: 10px;
                 StatTile {
                     label: "Latency";
@@ -833,7 +833,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    SettingsWindow {
+    if root.settings-visible: SettingsWindow {
         x: 0px;
         y: 0px;
         width: parent.width;
@@ -892,6 +892,27 @@ export component AppWindow inherits Window {
         audio-mute-changed(muted) => { root.audio-mute-changed(muted); }
         camera-changed(index) => { root.camera-changed(index); }
         vcam-format-changed(index) => { root.vcam-format-changed(index); }
+    }
+
+    if !root.settings-visible && !root.fullscreen: Rectangle {
+        x: parent.width - 124px; y: 16px;
+        width: 108px; height: 34px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: #3a3d45;
+        background: settings-launch-touch.has-hover ? #1c1f27 : #14161c;
+
+        Text {
+            text: "Settings";
+            color: #f2f3f9;
+            font-family: "Orbitron";
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        settings-launch-touch := TouchArea {
+            clicked => { root.settings-requested(); }
+        }
     }
 
     if false: Rectangle {

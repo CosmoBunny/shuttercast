@@ -380,7 +380,7 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     );
 
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    ui.set_settings_visible(false);
+    ui.set_settings_visible(true);
     ui.set_quality_options(ModelRc::new(VecModel::from(
         QualityProfile::ALL
             .iter()
@@ -1096,6 +1096,7 @@ impl App {
         self.set(move |ui| {
             updating.store(true, Ordering::SeqCst);
             ui.set_streaming(true);
+            ui.set_settings_visible(false);
             ui.set_connecting(false);
             ui.set_connecting_target("".into());
             ui.set_pairing_visible(false);
