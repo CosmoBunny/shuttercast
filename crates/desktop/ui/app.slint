@@ -134,6 +134,12 @@ export component AppWindow inherits Window {
     in-out property <string> version: "";
     in-out property <[string]> target-options: [];
     in-out property <int> selected-target: 0;
+    in-out property <[string]> height-options: [];
+    in-out property <int> selected-height: 0;
+    in-out property <[string]> width-options: [];
+    in-out property <int> selected-width: 0;
+    in-out property <[string]> fps-options: [];
+    in-out property <int> selected-fps: 0;
     in-out property <[string]> quality-options: [];
     in-out property <int> selected-quality: 2;
     in-out property <[string]> bitrate-options: ["1.5 Mbps", "4 Mbps", "8 Mbps", "12 Mbps"];
@@ -186,6 +192,9 @@ export component AppWindow inherits Window {
     callback stats-tick();
     callback vcam-format-changed(int);
     callback settings-changed();
+    callback height-changed(int);
+    callback width-changed(int);
+    callback fps-changed(int);
     callback refresh-requested();
     callback camera-changed(int);
     callback torch-changed(bool);
@@ -841,6 +850,12 @@ export component AppWindow inherits Window {
         version: root.version;
         target-options: root.target-options;
         selected-target <=> root.selected-target;
+        height-options: root.height-options;
+        selected-height <=> root.selected-height;
+        width-options: root.width-options;
+        selected-width <=> root.selected-width;
+        fps-options: root.fps-options;
+        selected-fps <=> root.selected-fps;
         quality-options: root.quality-options;
         selected-quality <=> root.selected-quality;
         bitrate-options: root.bitrate-options;
@@ -889,6 +904,9 @@ export component AppWindow inherits Window {
         auto-connect-changed(on) => { root.auto-connect-changed(on); }
         auto-scan-changed(on) => { root.auto-scan-changed(on); }
         settings-changed() => { root.settings-changed(); }
+        height-changed(index) => { root.height-changed(index); }
+        width-changed(index) => { root.width-changed(index); }
+        fps-changed(index) => { root.fps-changed(index); }
         audio-mute-changed(muted) => { root.audio-mute-changed(muted); }
         camera-changed(index) => { root.camera-changed(index); }
         vcam-format-changed(index) => { root.vcam-format-changed(index); }

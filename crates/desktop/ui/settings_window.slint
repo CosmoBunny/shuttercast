@@ -601,13 +601,10 @@ component CameraPage inherits Rectangle {
     animate solid-alpha { duration: 1100ms; easing: ease-in-out; }
     animate strip-alpha { duration: 1100ms; easing: ease-in-out; }
     changed front-facing => {
-        if (!root.front-facing) {
-            root.light-mode = 0;
-        }
     }
     Timer {
         interval: 50ms;
-        running: root.active && root.front-facing && root.light-mode == 2;
+        running: root.active && root.light-mode == 2;
         triggered => {
             root.slide-offset = Math.mod(
                 root.slide-offset + root.band-period / (max(1, root.light-interval-sec) * 20.0),
@@ -706,7 +703,7 @@ component CameraPage inherits Rectangle {
         }
 
         // Light ON: solid white region anchored to bottom, height from Strip Width %.
-        if root.front-facing && root.solid-alpha > 0.001: Rectangle {
+        if root.solid-alpha > 0.001: Rectangle {
             x: 9px; y: 9px;
             width: 193px; height: 312px;
             border-radius: 21px;
@@ -724,7 +721,7 @@ component CameraPage inherits Rectangle {
 
         // Light STRIP: continuous full-width bands sliding in a matrix,
         // clipped by the rounded screen well.
-        if root.front-facing && root.strip-alpha > 0.001: Rectangle {
+        if root.strip-alpha > 0.001: Rectangle {
             x: 9px; y: 9px;
             width: 193px; height: 312px;
             border-radius: 21px;
@@ -1047,7 +1044,7 @@ component CameraPage inherits Rectangle {
     }
 
     // ---- Screen flashlight (front side) ----
-    if root.active && root.front-facing: Rectangle {
+    if root.active: Rectangle {
         x: 28px;
         y: 146px;
         width: 290px;
@@ -2085,6 +2082,9 @@ export component SettingsWindow inherits Rectangle {
     callback auto-connect-changed(bool);
     callback auto-scan-changed(bool);
     callback settings-changed();
+    callback height-changed(int);
+    callback width-changed(int);
+    callback fps-changed(int);
     callback audio-mute-changed(bool);
 
     Rectangle {
@@ -2332,7 +2332,7 @@ export component SettingsWindow inherits Rectangle {
                 open-menu <=> root.open-menu;
                 model: root.width-options;
                 current-index <=> root.selected-width;
-                changed(index) => { root.rebuild_for_width(index); root.settings-changed(); }
+                changed(index) => { root.width-changed(index); }
             }
             MenuDropdown {
                 x: 719.798px; y: 25.456px;
@@ -2342,7 +2342,7 @@ export component SettingsWindow inherits Rectangle {
                 open-menu <=> root.open-menu;
                 model: root.height-options;
                 current-index <=> root.selected-height;
-                changed(index) => { root.rebuild_for_height(index); root.settings-changed(); }
+                changed(index) => { root.height-changed(index); }
             }
             MenuDropdown {
                 x: 696.005px; y: 98.476px;
@@ -2351,7 +2351,7 @@ export component SettingsWindow inherits Rectangle {
                 open-menu <=> root.open-menu;
                 model: root.fps-options;
                 current-index <=> root.selected-fps;
-                changed(index) => { root.settings-changed(); }
+                changed(index) => { root.fps-changed(index); }
             }
             MenuDropdown {
                 x: 696.005px; y: 174.476px;
@@ -2456,7 +2456,7 @@ export component SettingsWindow inherits Rectangle {
             open-menu <=> root.open-menu;
             model: root.width-options;
             current-index <=> root.selected-width;
-            changed(index) => { root.rebuild_for_width(index); root.settings-changed(); }
+            changed(index) => { root.width-changed(index); }
         }
         DropdownOverlay {
             x: 719.798px; y: 83.617px;
@@ -2465,7 +2465,7 @@ export component SettingsWindow inherits Rectangle {
             open-menu <=> root.open-menu;
             model: root.height-options;
             current-index <=> root.selected-height;
-            changed(index) => { root.rebuild_for_height(index); root.settings-changed(); }
+            changed(index) => { root.height-changed(index); }
         }
         DropdownOverlay {
             x: 696.005px; y: 156.637px;
@@ -2474,7 +2474,7 @@ export component SettingsWindow inherits Rectangle {
             open-menu <=> root.open-menu;
             model: root.fps-options;
             current-index <=> root.selected-fps;
-            changed(index) => { root.settings-changed(); }
+            changed(index) => { root.fps-changed(index); }
         }
         DropdownOverlay {
             x: 696.005px; y: 232.637px;

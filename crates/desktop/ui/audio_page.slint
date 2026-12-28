@@ -461,6 +461,20 @@ export component AudioPage inherits Rectangle {
         running: root.active;
         triggered => { root.vis-phase = Math.mod(root.vis-phase + 6.0, 360.0); }
     }
+    function vis_height(i: int) -> length {
+        let p = root.vis-phase;
+        let a = abs(sin((p * 1.0 + i * 37.0) * 1deg));
+        let b = abs(sin((p * 1.7 + i * 91.0 + i * i * 13.0) * 1deg));
+        let c = abs(sin((p * 2.3 + i * 23.0 + i * i * 29.0) * 1deg));
+        let center = 1.0 - 0.35 * abs(i - 22) / 22.0;
+        return (6.0 + (a * 30.0 + b * 25.0 + c * 18.0) * center) * 1px;
+    }
+    function vis_alpha(i: int) -> float {
+        let p = root.vis-phase;
+        let a = abs(sin((p * 1.0 + i * 37.0) * 1deg));
+        let b = abs(sin((p * 1.7 + i * 91.0 + i * i * 13.0) * 1deg));
+        return 0.12 + 0.22 * (a * 0.6 + b * 0.4);
+    }
     in-out property <bool> anc-captured: false;
     in-out property <[bool]> effect-active: [false, false, false, false, false, false, false, false, false, false, false, false];
     property <[string]> effect-options: ["Echo", "Delay", "Slapback", "Reverb", "Chorus", "Autotune", "Pitch Correction", "Vocoder", "Distortion", "Compressor", "De-esser", "Limiter"];
@@ -1029,13 +1043,9 @@ export component AudioPage inherits Rectangle {
                         x: 38px + i * 11.25px;
                         y: 204px - self.height;
                         width: 4px;
-                        height: 6px
-                            + abs(sin((i * 23.0 + root.vis-phase * 3.0) * 1deg)) * 62px
-                            + abs(sin((i * 11.0 + root.vis-phase * 5.0) * 1deg)) * 18px;
+                        height: root.vis_height(i);
                         border-radius: 2px;
-                        background: #8c9dff.with-alpha(
-                            0.12 + 0.20 * abs(sin((i * 23.0 + root.vis-phase * 3.0) * 1deg))
-                        );
+                        background: #8c9dff.with-alpha(root.vis_alpha(i));
                     }
 
                     // continuous sampled white response curve

@@ -62,6 +62,98 @@ fn target_options(targets: &[VideoTarget]) -> Vec<SharedString> {
         .collect()
 }
 
+fn sorted_unique_desc(mut values: Vec<u32>) -> Vec<u32> {
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    values.dedup();
+    values
+}
+
+fn height_options(targets: &[VideoTarget]) -> Vec<u32> {
+    sorted_unique_desc(targets.iter().map(|t| t.height).collect())
+}
+
+fn width_options_for_height(targets: &[VideoTarget], height: u32) -> Vec<u32> {
+    sorted_unique_desc(
+        targets
+            .iter()
+            .filter(|t| t.height == height)
+            .map(|t| t.width)
+            .collect(),
+    )
+}
+
+fn fps_options_for_size(targets: &[VideoTarget], height: u32, width: u32) -> Vec<u32> {
+    let mut values: Vec<u32> = targets
+        .iter()
+        .filter(|t| t.height == height && t.width == width)
+        .map(|t| t.fps)
+        .collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
+
+fn strings(values: Vec<u32>, suffix: &str) -> Vec<SharedString> {
+    values
+        .into_iter()
+        .map(|value| SharedString::from(format!("{value}{suffix}")))
+        .collect()
+}
+
+/// Publish combined target labels plus synced height/width/FPS option lists.
+fn apply_target_ui(ui: &AppWindow, targets: &[VideoTarget], selected: usize) {
+    if targets.is_empty() {
+        ui.set_target_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        ui.set_selected_target(0);
+        ui.set_height_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        ui.set_selected_height(0);
+        ui.set_width_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        ui.set_selected_width(0);
+        ui.set_fps_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        ui.set_selected_fps(0);
+        return;
+    }
+    let selected = selected.min(targets.len() - 1);
+    let target = targets[selected];
+    let heights = height_options(targets);
+    let widths = width_options_for_height(targets, target.height);
+    let fpss = fps_options_for_size(targets, target.height, target.width);
+    let height_idx = heights.iter().position(|h| *h == target.height).unwrap_or(0);
+    let width_idx = widths.iter().position(|w| *w == target.width).unwrap_or(0);
+    let fps_idx = fpss.iter().position(|f| *f == target.fps).unwrap_or(0);
+    ui.set_target_options(ModelRc::new(VecModel::from(target_options(targets))));
+    ui.set_selected_target(selected as i32);
+    ui.set_height_options(ModelRc::new(VecModel::from(strings(heights, "p"))));
+    ui.set_selected_height(height_idx as i32);
+    ui.set_width_options(ModelRc::new(VecModel::from(strings(widths, "p"))));
+    ui.set_selected_width(width_idx as i32);
+    ui.set_fps_options(ModelRc::new(VecModel::from(strings(fpss, " FPS"))));
+    ui.set_selected_fps(fps_idx as i32);
+}
+
+fn choose_target_index(targets: &[VideoTarget], height: u32, width: u32, fps: u32) -> Option<usize> {
+    let same_height: Vec<usize> = targets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.height == height)
+        .map(|(i, _)| i)
+        .collect();
+    if same_height.is_empty() {
+        return None;
+    }
+    let width_candidates: Vec<usize> = same_height
+        .iter()
+        .copied()
+        .filter(|i| targets[*i].width == width)
+        .collect();
+    let pool = if width_candidates.is_empty() {
+        same_height
+    } else {
+        width_candidates
+    };
+    pool.into_iter().min_by_key(|i| (targets[*i].fps.abs_diff(fps), std::cmp::Reverse(targets[*i].fps)))
+}
+
 fn string_model(values: Vec<String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(
         values
@@ -471,6 +563,18 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_settings_changed({
         let app = app.clone();
         move || app.settings_changed()
+    });
+    ui.on_height_changed({
+        let app = app.clone();
+        move |index| app.quality_dimension_changed(0, index)
+    });
+    ui.on_width_changed({
+        let app = app.clone();
+        move |index| app.quality_dimension_changed(1, index)
+    });
+    ui.on_fps_changed({
+        let app = app.clone();
+        move |index| app.quality_dimension_changed(2, index)
     });
     ui.on_refresh_requested({
         let app = app.clone();
@@ -1025,7 +1129,7 @@ impl App {
                 .collect::<Vec<_>>(),
             "device feasible video targets"
         );
-        let target_labels = target_options(&targets);
+        let ui_targets = targets.clone();
         let frames = receiver
             .take_frames()
             .expect("the receiver has a frame queue");
@@ -1110,8 +1214,7 @@ impl App {
             ui.set_status("Streaming".into());
             ui.set_camera_names(ModelRc::new(VecModel::from(names)));
             ui.set_selected_camera(0);
-            ui.set_target_options(ModelRc::new(VecModel::from(target_labels)));
-            ui.set_selected_target(target_index as i32);
+            apply_target_ui(&ui, &ui_targets, target_index);
             let quality_index = QualityProfile::ALL
                 .iter()
                 .position(|q| *q == video.quality)
@@ -1403,6 +1506,53 @@ impl App {
         }
     }
 
+    fn quality_dimension_changed(self: &Arc<Self>, kind: u8, index: i32) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let targets = self.targets.lock().unwrap().clone();
+        if targets.is_empty() {
+            return;
+        }
+        let old = targets
+            .get(ui.get_selected_target().max(0) as usize)
+            .copied()
+            .unwrap_or(targets[0]);
+        let heights = height_options(&targets);
+        let height = if kind == 0 {
+            heights
+                .get(index.max(0) as usize)
+                .copied()
+                .unwrap_or(old.height)
+        } else {
+            old.height
+        };
+        let widths = width_options_for_height(&targets, height);
+        let width = if kind == 1 {
+            widths
+                .get(index.max(0) as usize)
+                .copied()
+                .unwrap_or(old.width)
+        } else {
+            widths
+                .iter()
+                .copied()
+                .min_by_key(|w| w.abs_diff(old.width))
+                .unwrap_or(old.width)
+        };
+        let fpss = fps_options_for_size(&targets, height, width);
+        let fps = if kind == 2 {
+            fpss.get(index.max(0) as usize).copied().unwrap_or(old.fps)
+        } else {
+            old.fps
+        };
+        if let Some(selected) = choose_target_index(&targets, height, width, fps) {
+            apply_target_ui(&ui, &targets, selected);
+            drop(ui);
+            self.settings_changed();
+        }
+    }
+
     fn audio_mute_changed(&self, muted: bool) {
         let sent = {
             let session = self.session.lock().unwrap();
@@ -1447,8 +1597,7 @@ impl App {
         if let Some(ui) = self.ui.upgrade() {
             self.ui_updating.store(true, Ordering::SeqCst);
             ui.set_selected_camera(index);
-            ui.set_target_options(ModelRc::new(VecModel::from(target_options(&targets))));
-            ui.set_selected_target(selected as i32);
+            apply_target_ui(&ui, &targets, selected);
             self.ui_updating.store(false, Ordering::SeqCst);
         }
     }
@@ -1483,13 +1632,11 @@ impl App {
             } else {
                 resolve_target_index(&targets, config.width, config.height, config.fps)
             };
-            let labels = target_options(&targets);
             let updating = self.ui_updating.clone();
             self.set(move |ui| {
                 updating.store(true, Ordering::SeqCst);
                 ui.set_selected_camera(index as i32);
-                ui.set_target_options(ModelRc::new(VecModel::from(labels)));
-                ui.set_selected_target(selected as i32);
+                apply_target_ui(&ui, &targets, selected);
                 ui.set_torch(torch);
                 updating.store(false, Ordering::SeqCst);
             });
