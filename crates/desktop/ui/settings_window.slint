@@ -1,0 +1,4711 @@
+// Scratch preview — connected "blob" settings menu (Vadadee exact).
+// One continuous animated Path describes the content pane + active tab as a
+// single surface with curved shoulders, no internal divider and no seams.
+
+import { ScrollView } from "std-widgets.slint";
+
+component MenuDropdown inherits Rectangle {
+    in property <[string]> model: [];
+    in-out property <int> current-index: 0;
+    in property <length> text-x: 14.3px;
+    in property <length> text-size: 22px;
+    in property <int> menu-id: -1;
+    in-out property <int> open-menu: -1;
+    callback changed(int);
+
+    background: #141416;
+    border-width: 2px;
+    border-color: #ffffff;
+    border-radius: 11px;
+
+    Rectangle {
+        x: root.width - 36px;
+        y: 0px;
+        width: 36px;
+        height: root.height;
+        background: #ffffff;
+        border-top-right-radius: 11px;
+        border-bottom-right-radius: 11px;
+    }
+
+    Text {
+        x: root.text-x;
+        y: 0px;
+        height: root.height;
+        vertical-alignment: center;
+        text: root.model.length > 0 && root.current-index >= 0 && root.current-index < root.model.length
+            ? root.model[root.current-index]
+            : "—";
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: root.text-size;
+        font-weight: 400;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.open-menu = root.open-menu == root.menu-id ? -1 : root.menu-id;
+        }
+    }
+}
+
+component DropdownOverlay inherits Rectangle {
+    in property <[string]> model: [];
+    in-out property <int> current-index: 0;
+    in property <int> menu-id: -1;
+    in property <bool> open-up: false;
+    in-out property <int> open-menu: -1;
+    callback changed(int);
+
+    property <float> progress: root.open-menu == root.menu-id ? 1 : 0;
+    animate progress { duration: 420ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <length> full-height: root.model.length * 44px + 12px;
+
+    if root.progress > 0.001: menu := Rectangle {
+        x: 0px;
+        y: root.open-up ? (1 - root.progress) * parent.height : 0px;
+        width: parent.width;
+        height: root.progress * parent.height;
+        background: rgba(15, 15, 17, root.progress);
+        border-radius: 11px;
+        border-width: 2px;
+        border-color: rgba(255, 255, 255, root.progress);
+        opacity: root.progress;
+        clip: true;
+
+        property <bool> overflow: root.full-height > scroll.visible-height + 1px;
+        property <length> track-height: max(0px, scroll.visible-height - 12px);
+        property <float> visible-ratio: scroll.visible-height / root.full-height;
+        property <length> thumb-height: max(22px, track-height * visible-ratio);
+        property <length> thumb-y: 6px
+            + (track-height - thumb-height) * ((-scroll.content-y) / max(1px, root.full-height - scroll.visible-height));
+
+        scroll := ScrollView {
+            x: 0px;
+            y: root.open-up ? -(1 - root.progress) * root.height : 0px;
+            width: parent.width;
+            height: root.open-up ? root.height : parent.height;
+            content-width: root.width;
+            content-height: root.full-height;
+            content-y: 0px;
+            mouse-drag-pan-enabled: true;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+            VerticalLayout {
+                width: parent.width;
+                height: root.full-height;
+                padding: 4px;
+                for item[i] in root.model: Rectangle {
+                    height: 44px;
+                    border-radius: 8px;
+                    background: i == root.current-index ? #303033 : (row-touch.has-hover ? #1c1c20 : transparent);
+                    row-touch := TouchArea {
+                        clicked => {
+                            root.current-index = i;
+                            root.changed(i);
+                            root.open-menu = -1;
+                        }
+                    }
+                    Text {
+                        x: 12px;
+                        text: item;
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 18px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if menu.overflow: Rectangle {
+            x: parent.width - 6px;
+            y: parent.thumb-y;
+            width: 3px;
+            height: parent.thumb-height;
+            border-radius: 1.5px;
+            background: rgba(255, 255, 255, 0.45);
+        }
+    }
+}
+
+component Stepper inherits Rectangle {
+    in-out property <int> value: 3;
+    in property <int> minimum: 1;
+    in property <int> maximum: 12;
+    callback changed(int);
+
+    height: 34px;
+    border-radius: 10px;
+    background: #ffffff;
+
+    // center dark value box
+    Rectangle {
+        x: 28px; y: 3px;
+        width: parent.width - 56px;
+        height: parent.height - 6px;
+        border-radius: 4px;
+        background: #050608;
+        Text {
+            text: root.value;
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 20px;
+            font-weight: 400;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    minus := TouchArea {
+        x: 0px; y: 0px;
+        width: 28px; height: parent.height;
+        clicked => {
+            if (root.value > root.minimum) {
+                root.value -= 1;
+                root.changed(root.value);
+            }
+        }
+        Text {
+            text: "-";
+            color: #050608;
+            font-family: "Orbitron";
+            font-size: 24px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    plus := TouchArea {
+        x: parent.width - 28px; y: 0px;
+        width: 28px; height: parent.height;
+        clicked => {
+            if (root.value < root.maximum) {
+                root.value += 1;
+                root.changed(root.value);
+            }
+        }
+        Text {
+            text: "+";
+            color: #050608;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component WidthSlider inherits Rectangle {
+    in-out property <int> value: 45;
+    in property <int> minimum: 10;
+    in property <int> maximum: 90;
+    callback changed(int);
+
+    height: 24px;
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: #ffffff;
+    background: #050608;
+
+    function set_from_x(px: length) {
+        let ratio = (px - 2px) / max(1px, root.width - 4px);
+        let v = round(100 * ratio);
+        root.value = min(root.maximum, max(root.minimum, v));
+        root.changed(root.value);
+    }
+
+    Rectangle {
+        x: 2px; y: 2px;
+        width: max(0px, (root.width - 4px) * root.value / 100);
+        height: root.height - 4px;
+        border-radius: 10px;
+        background: #ffffff;
+    }
+    touch := TouchArea {
+        clicked => { root.set_from_x(self.mouse-x); }
+        moved => {
+            if (self.pressed) {
+                root.set_from_x(self.mouse-x);
+            }
+        }
+    }
+}
+
+component LightModeSwitch inherits Rectangle {
+    in-out property <int> mode: 0;
+    callback changed(int);
+
+    width: 192px;
+    height: 36px;
+
+    property <float> selected-pos: root.mode;
+    animate selected-pos { duration: 460ms; easing: ease-out-back; }
+    property <length> seg-width: (root.width - 6px) / 3;
+
+    Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff;
+        background: #0a0a0b;
+        clip: true;
+
+        // bouncy iOS-like white pill
+        Rectangle {
+            x: 5px + root.selected-pos * root.seg-width;
+            y: 4px;
+            width: root.seg-width - 4px;
+            height: parent.height - 8px;
+            border-radius: 14px;
+            background: #ffffff;
+        }
+
+        for label[i] in ["OFF", "ON", "STRIP"]: Rectangle {
+            x: 3px + i * root.seg-width;
+            y: 0px;
+            width: root.seg-width;
+            height: parent.height;
+            background: transparent;
+            TouchArea {
+                clicked => {
+                    root.mode = i;
+                    root.changed(i);
+                }
+            }
+            Text {
+                text: label;
+                color: root.mode == i ? #050608 : #ffffff;
+                font-family: "Orbitron";
+                font-size: 14px;
+                font-weight: 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component NoiseModeSwitch inherits Rectangle {
+    in-out property <int> mode: 0;
+    callback changed(int);
+
+    width: 246px;
+    height: 36px;
+
+    property <float> selected-pos: root.mode;
+    animate selected-pos { duration: 420ms; easing: ease-out-back; }
+    property <length> seg-width: (root.width - 6px) / 3;
+
+    Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        border-radius: 18px;
+        border-width: 2px;
+        border-color: #ffffff;
+        background: #050608;
+        clip: true;
+
+        Rectangle {
+            x: 5px + root.selected-pos * root.seg-width;
+            y: 4px;
+            width: root.seg-width - 4px;
+            height: parent.height - 8px;
+            border-radius: 14px;
+            background: #ffffff;
+        }
+
+        for label[i] in ["OFF", "ON", "ADVANCE"]: Rectangle {
+            x: 3px + i * root.seg-width;
+            y: 0px;
+            width: root.seg-width;
+            height: parent.height;
+            background: transparent;
+            TouchArea {
+                clicked => {
+                    root.mode = i;
+                    root.changed(i);
+                }
+            }
+            Text {
+                text: label;
+                color: root.mode == i ? #050608 : #ffffff;
+                font-family: "Orbitron";
+                font-size: i == 2 ? 11px : 13px;
+                font-weight: 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component MiniToggle inherits Rectangle {
+    in-out property <bool> checked: true;
+    callback toggled(bool);
+
+    width: 50px;
+    height: 26px;
+    border-radius: 13px;
+    border-width: 2px;
+    border-color: #ffffff;
+    background: #050608;
+    property <float> on-alpha: root.checked ? 1 : 0;
+    animate on-alpha { duration: 240ms; easing: ease-out; }
+
+    Rectangle {
+        x: 4px; y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: 9px;
+        clip: true;
+
+        Rectangle {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            opacity: root.on-alpha;
+            background: @linear-gradient(90deg, #14341f 0%, #2f8a4c 55%, #63df90 100%);
+        }
+        Rectangle {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            opacity: 1.0 - root.on-alpha;
+            background: @linear-gradient(90deg, #ff7070 0%, #9a2931 55%, #2c090c 100%);
+        }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - 22px : 4px;
+        y: 4px;
+        width: 18px; height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+        animate x { duration: 260ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    }
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+component ParamKnob inherits Rectangle {
+    in property <string> label;
+    in property <string> unit: "%";
+    in-out property <float> value: 50;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    callback changed(float);
+
+    height: 92px;
+    horizontal-stretch: 1;
+    property <float> ratio: min(1.0, max(0.0, (root.value - root.minimum) / max(0.001, root.maximum - root.minimum)));
+    property <float> indicator-angle: -150.0 + 300.0 * root.ratio;
+    property <float> drag-start: 50;
+
+    function tick_angle(i: int) -> float {
+        return -150.0 + i * 15.0;
+    }
+    function tick_major(i: int) -> bool {
+        return i == 0 || i == 5 || i == 10 || i == 15 || i == 20;
+    }
+    function tick_width(i: int) -> length {
+        return root.tick_major(i) ? 2.0px : 1.25px;
+    }
+    function tick_length(i: int) -> length {
+        return root.tick_major(i) ? 5.5px : 3.6px;
+    }
+    function tick_lit(i: int) -> bool {
+        return root.tick_angle(i) <= root.indicator-angle + 0.01;
+    }
+
+    Text {
+        x: 0px; y: 0px;
+        width: parent.width;
+        text: root.label;
+        color: #a5a6ff;
+        font-family: "Orbitron";
+        font-size: 12px;
+        horizontal-alignment: center;
+    }
+    // Thin tick arc with a gap from the knob; 0 → current region lights up.
+    for i in 21: Rectangle {
+        property <length> tw: root.tick_width(i);
+        property <length> tl: root.tick_length(i);
+        property <bool> lit: root.tick_lit(i);
+
+        x: root.width / 2 - self.tw / 2;
+        y: 46px - 25.5px - self.tl;
+        width: self.tw;
+        height: self.tl;
+        border-radius: self.tw / 2;
+        background: self.lit ? #9ea0ff : #5c5e66;
+        drop-shadow-blur: 5px;
+        drop-shadow-color: #4b6bff.with-alpha(self.lit ? 0.85 : 0.0);
+        drop-shadow-spread: 1px;
+        drop-shadow-offset-x: 0px;
+        drop-shadow-offset-y: 0px;
+        transform-origin: { x: self.tw / 2, y: 46px - self.y };
+        transform-rotation: root.tick_angle(i) * 1deg;
+    }
+    // Knob body
+    Rectangle {
+        x: (parent.width - 44px) / 2;
+        y: 24px;
+        width: 44px; height: 44px;
+        border-radius: 22px;
+        background: #1c1d21;
+        border-width: 1px;
+        border-color: #ffffff14;
+    }
+    // Value indicator dot
+    Rectangle {
+        x: parent.width / 2 + 14px * sin(root.indicator-angle * 1deg) - 4px;
+        y: 46px - 14px * cos(root.indicator-angle * 1deg) - 4px;
+        width: 8px; height: 8px;
+        border-radius: 4px;
+        background: #2f6bff;
+    }
+    knob-touch := TouchArea {
+        x: (parent.width - 68px) / 2;
+        y: 12px;
+        width: 68px; height: 68px;
+
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.drag-start = root.value;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let dy = (self.pressed-y - self.mouse-y) / 1px;
+                let span = root.maximum - root.minimum;
+                root.value = min(root.maximum, max(root.minimum, root.drag-start + dy * span / 140.0));
+                root.changed(root.value);
+            }
+        }
+    }
+    Text {
+        x: 0px; y: 74px;
+        width: parent.width;
+        text: round(root.value) + root.unit;
+        color: #a5a6ff;
+        font-family: "Orbitron";
+        font-size: 12px;
+        horizontal-alignment: center;
+    }
+}
+
+component EffectCard inherits Rectangle {
+    in property <string> title;
+    in property <string> tag;
+    in-out property <bool> enabled: true;
+    callback toggled(bool);
+    callback removed();
+
+    height: 142px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #d5dae2;
+    background: #0a0a0b;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+            Text {
+                text: root.title;
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 14px;
+                font-weight: 400;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: root.tag;
+                color: #5a5d66;
+                font-family: "Orbitron";
+                font-size: 9px;
+                vertical-alignment: center;
+            }
+            MiniToggle {
+                checked <=> root.enabled;
+                toggled(on) => { root.toggled(on); }
+            }
+            Rectangle {
+                width: 24px; height: 24px;
+                border-radius: 7px;
+                border-width: 1px;
+                border-color: #ff5c5c55;
+                background: remove-fx.has-hover ? #ff4d4d45 : #ff4d4d20;
+
+                Text {
+                    text: "X";
+                    color: #ff9b9b;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                remove-fx := TouchArea {
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 92px;
+            spacing: 14px;
+            @children
+        }
+    }
+}
+
+component VSlider inherits Rectangle {
+    in property <string> label;
+    in property <float> value: 0;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <string> suffix: "%";
+    in property <float> tone: 0;
+    callback changed(float);
+
+    width: 34px;
+    height: 158px;
+    property <float> ratio: min(1.0, max(0.0, (root.value - root.minimum) / max(0.001, root.maximum - root.minimum)));
+    property <float> strength: min(1.0, abs(root.tone));
+    property <color> fill-color: root.tone > 0.04
+        ? #3fe07b.with-alpha(0.45 + 0.55 * root.strength)
+        : root.tone < -0.04
+        ? #ff4848.with-alpha(0.45 + 0.55 * root.strength)
+        : #bdb8ac.with-alpha(0.58);
+
+    function set_from_y(py: length) {
+        let r = 1.0 - min(1.0, max(0.0, ((py / 1px) - 13.0) / 84.0));
+        root.changed(root.minimum + r * (root.maximum - root.minimum));
+    }
+
+    Text {
+        x: 0px; y: 0px;
+        width: parent.width;
+        text: root.label;
+        color: #8b93a7;
+        font-family: "Orbitron";
+        font-size: 7px;
+        horizontal-alignment: center;
+    }
+    Text {
+        x: 0px; y: 11px;
+        width: parent.width;
+        text: (root.value > 0 && root.suffix == " dB" ? "+" : "") + round(root.value) + root.suffix;
+        color: root.tone > 0.04 ? #7bf0a8 : root.tone < -0.04 ? #ff7b7b : #e6e2d8;
+        font-family: "Orbitron";
+        font-size: 7px;
+        horizontal-alignment: center;
+    }
+    // Capsule track with bright fill fading dark toward the bottom.
+    Rectangle {
+        x: 6px; y: 30px;
+        width: 22px; height: 106px;
+        border-radius: 11px;
+        border-width: 2px;
+        border-color: #ffffff;
+        background: #050608;
+        clip: true;
+
+        Rectangle {
+            x: 2px;
+            y: 11px + 84px * (1.0 - root.ratio);
+            width: parent.width - 4px;
+            height: max(0px, 7px + 84px * root.ratio);
+            background: @linear-gradient(180deg, root.fill-color 0%, root.fill-color.with-alpha(0.0) 100%);
+        }
+    }
+    Rectangle {
+        x: 8px; y: 32px + 84px * (1.0 - root.ratio);
+        width: 18px; height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+    }
+    TouchArea {
+        x: 0px; y: 28px;
+        width: parent.width; height: 112px;
+        clicked => { root.set_from_y(self.mouse-y); }
+        moved => {
+            if (self.pressed) {
+                root.set_from_y(self.mouse-y);
+            }
+        }
+    }
+}
+
+component NoiseFeature inherits Rectangle {
+    in property <string> icon-path;
+    in property <string> label;
+
+    height: 100%;
+    Path {
+        x: (parent.width - 56px) / 2;
+        y: 1px;
+        width: 56px;
+        height: 49px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 64;
+        viewbox-height: 56;
+        commands: root.icon-path;
+        fill: transparent;
+        stroke: #ffffff;
+        stroke-width: 2.4px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    Text {
+        x: 0px; y: 54px;
+        width: parent.width;
+        text: root.label;
+        color: #ffffff;
+        font-family: "Orbitron";
+        font-size: 10px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component EffectMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback picked();
+
+    height: 44px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    background: root.active ? #303033 : item-touch.has-hover ? #1c1c20 : transparent;
+    clip: true;
+
+    Text {
+        x: 12px; y: 0px;
+        height: parent.height;
+        text: root.label;
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: 15px;
+        vertical-alignment: center;
+    }
+    if root.active: Text {
+        x: 0px; y: 0px;
+        width: parent.width - 12px;
+        height: parent.height;
+        text: "ON";
+        color: #7bf0a8;
+        font-family: "Orbitron";
+        font-size: 9px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    item-touch := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+component AudioPage inherits Rectangle {
+    in property <bool> active: true;
+    in-out property <[float]> eq-x: [120, 220, 330, 440, 470, 0, 0];
+    in-out property <[float]> eq-y: [80, 90, 100, 110, 120, 0, 0];
+    in-out property <[bool]> eq-clip: [false, false, false, false, false, false, false];
+    in-out property <[float]> eq-spread: [35, 35, 35, 35, 35, 35, 35];
+    in-out property <int> eq-count: 0;
+    in-out property <int> selected: -1;
+    in-out property <int> anc-mode: 0;
+    property <float> anc-info-progress: root.anc-mode == 0 ? 1.0 : 0.0;
+    animate anc-info-progress { duration: 600ms; easing: ease-in-out; }
+    property <float> anc-options-progress: root.anc-mode == 0 ? 0.0 : 1.0;
+    animate anc-options-progress { duration: 650ms; easing: ease-in-out; }
+    property <float> anc-adv-progress: root.anc-mode == 2 ? 1.0 : 0.0;
+    animate anc-adv-progress { duration: 450ms; easing: ease-in-out; }
+    property <float> anc-on-alpha: root.anc-mode == 1 ? 1.0 : 0.0;
+    animate anc-on-alpha { duration: 360ms; easing: ease-out; }
+    property <float> anc-adv-alpha: root.anc-mode == 2 ? 1.0 : 0.0;
+    animate anc-adv-alpha { duration: 360ms; easing: ease-out; }
+    property <[string]> reference-mics: ["Phone top mic", "Phone bottom mic", "Headset mic", "USB mic"];
+    in-out property <int> selected-reference: 0;
+    in-out property <bool> mic-menu-open: false;
+    property <float> mic-menu-progress: root.mic-menu-open ? 1.0 : 0.0;
+    animate mic-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> mic-menu-top: 460.0 - root.scroll-pos;
+    property <float> mic-menu-clamped-top: min(root.fx-viewport-bottom - 160.0, max(13.0, root.mic-menu-top));
+    in-out property <bool> anc-captured: false;
+    in-out property <[bool]> effect-active: [false, false, false, false, false, false, false, false, false, false, false, false];
+    property <[string]> effect-options: ["Echo", "Delay", "Slapback", "Reverb", "Chorus", "Autotune", "Pitch Correction", "Vocoder", "Distortion", "Compressor", "De-esser", "Limiter"];
+    in-out property <bool> add-menu-open: false;
+    property <float> add-menu-progress: root.add-menu-open ? 1.0 : 0.0;
+    animate add-menu-progress { duration: 420ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> fx-header-top: 534.0 - root.scroll-pos;
+    property <float> fx-header-bottom: 580.0 - root.scroll-pos;
+    property <float> fx-viewport-bottom: 13.0 + viewport.height / 1px;
+    property <float> fx-space-above: max(0.0, root.fx-header-top - 8.0 - 13.0);
+    property <float> fx-space-below: max(0.0, root.fx-viewport-bottom - (root.fx-header-bottom + 8.0));
+    property <bool> fx-menu-open-up: root.fx-space-below < 244.0 && root.fx-space-above > root.fx-space-below;
+    property <float> fx-menu-height: max(100.0, min(244.0, root.fx-menu-open-up ? root.fx-space-above : root.fx-space-below));
+    property <float> fx-menu-top-down: root.fx-header-bottom + 8.0;
+    property <float> fx-menu-top-open: max(13.0, root.fx-header-top - 8.0 - root.fx-menu-height);
+    property <int> drag-index: -1;
+    property <bool> drag-moved: false;
+    property <bool> was-selected: false;
+    property <float> sel-gain: root.selected >= 0 && root.selected < root.eq-count ? (119.0 - root.eq-y[root.selected]) / 4.25 : 0.0;
+    property <float> sel-spread: root.selected >= 0 && root.selected < root.eq-count ? root.eq-spread[root.selected] : 35.0;
+
+    // Friction-based kinetic scroll with input acceleration:
+    // wheel input feeds F_scroll, friction decays it until F_total reaches 0.
+    in-out property <float> scroll-pos: 0.0; // inner container position in pixels; spring-stretched at edges
+    property <length> max-scroll: max(0px, content.preferred-height - viewport.height);
+    property <float> scroll-force: 0.0;      // F_scroll, in pixels per tick
+    property <float> max-overscroll: 32.0;   // spring travel limit at top/bottom
+    property <bool> scroll-active: false;
+
+    function scroll_by(dy: length) {
+        let d = -(dy / 1px);
+        // Acceleration: repeated input builds speed; direction reversal resets momentum.
+        let base = d * root.scroll-force < 0.0 ? 0.0 : root.scroll-force;
+        let boost = 0.16 + min(0.42, abs(base) * 0.011);
+        root.scroll-force = min(75.0, max(-75.0, base + d * boost));
+        root.scroll-active = true;
+        scroll-tick.running = true;
+    }
+
+    function remove_point(index: int) {
+        if (index < 0 || index >= root.eq-count) { return; }
+        if (index <= 0 && root.eq-count > 1) {
+            root.eq-x[0] = root.eq-x[1]; root.eq-y[0] = root.eq-y[1];
+            root.eq-clip[0] = root.eq-clip[1]; root.eq-spread[0] = root.eq-spread[1];
+        }
+        if (index <= 1 && root.eq-count > 2) {
+            root.eq-x[1] = root.eq-x[2]; root.eq-y[1] = root.eq-y[2];
+            root.eq-clip[1] = root.eq-clip[2]; root.eq-spread[1] = root.eq-spread[2];
+        }
+        if (index <= 2 && root.eq-count > 3) {
+            root.eq-x[2] = root.eq-x[3]; root.eq-y[2] = root.eq-y[3];
+            root.eq-clip[2] = root.eq-clip[3]; root.eq-spread[2] = root.eq-spread[3];
+        }
+        if (index <= 3 && root.eq-count > 4) {
+            root.eq-x[3] = root.eq-x[4]; root.eq-y[3] = root.eq-y[4];
+            root.eq-clip[3] = root.eq-clip[4]; root.eq-spread[3] = root.eq-spread[4];
+        }
+        if (index <= 4 && root.eq-count > 5) {
+            root.eq-x[4] = root.eq-x[5]; root.eq-y[4] = root.eq-y[5];
+            root.eq-clip[4] = root.eq-clip[5]; root.eq-spread[4] = root.eq-spread[5];
+        }
+        if (index <= 5 && root.eq-count > 6) {
+            root.eq-x[5] = root.eq-x[6]; root.eq-y[5] = root.eq-y[6];
+            root.eq-clip[5] = root.eq-clip[6]; root.eq-spread[5] = root.eq-spread[6];
+        }
+        root.eq-count -= 1;
+        root.selected = -1;
+    }
+
+    function set_selected_gain(g: float) {
+        let idx = root.selected;
+        if (idx >= 0 && idx < root.eq-count) {
+            let clamped = min(20.0, max(-20.0, g));
+            root.eq-y[idx] = 119.0 - clamped * 4.25;
+        }
+    }
+
+    function set_selected_spread(s: float) {
+        let idx = root.selected;
+        if (idx >= 0 && idx < root.eq-count) {
+            root.eq-spread[idx] = min(100.0, max(0.0, s));
+        }
+    }
+
+    // Each non-blue band is a smooth Gaussian bell: Gain = peak height, Spread = base width.
+    // Infinite smooth tails let neighbouring bells blend without flat shelves or kinks.
+    function bell_weight(x: float, xi: float, radius: float) -> float {
+        let t = (x - xi) / max(1.0, radius);
+        return exp(-5.0 * t * t);
+    }
+
+    function base_curve_y(x: float) -> float {
+        let r0 = root.eq-count > 0 && !root.eq-clip[0] ? 18.0 + root.eq-spread[0] * 2.4 : 0.0;
+        let r1 = root.eq-count > 1 && !root.eq-clip[1] ? 18.0 + root.eq-spread[1] * 2.4 : 0.0;
+        let r2 = root.eq-count > 2 && !root.eq-clip[2] ? 18.0 + root.eq-spread[2] * 2.4 : 0.0;
+        let r3 = root.eq-count > 3 && !root.eq-clip[3] ? 18.0 + root.eq-spread[3] * 2.4 : 0.0;
+        let r4 = root.eq-count > 4 && !root.eq-clip[4] ? 18.0 + root.eq-spread[4] * 2.4 : 0.0;
+        let r5 = root.eq-count > 5 && !root.eq-clip[5] ? 18.0 + root.eq-spread[5] * 2.4 : 0.0;
+        let r6 = root.eq-count > 6 && !root.eq-clip[6] ? 18.0 + root.eq-spread[6] * 2.4 : 0.0;
+        let w0 = r0 > 0.0 ? root.bell_weight(x, root.eq-x[0], r0) : 0.0;
+        let w1 = r1 > 0.0 ? root.bell_weight(x, root.eq-x[1], r1) : 0.0;
+        let w2 = r2 > 0.0 ? root.bell_weight(x, root.eq-x[2], r2) : 0.0;
+        let w3 = r3 > 0.0 ? root.bell_weight(x, root.eq-x[3], r3) : 0.0;
+        let w4 = r4 > 0.0 ? root.bell_weight(x, root.eq-x[4], r4) : 0.0;
+        let w5 = r5 > 0.0 ? root.bell_weight(x, root.eq-x[5], r5) : 0.0;
+        let w6 = r6 > 0.0 ? root.bell_weight(x, root.eq-x[6], r6) : 0.0;
+        let dy = w0 * (root.eq-y[0] - 119.0) + w1 * (root.eq-y[1] - 119.0) + w2 * (root.eq-y[2] - 119.0)
+            + w3 * (root.eq-y[3] - 119.0) + w4 * (root.eq-y[4] - 119.0) + w5 * (root.eq-y[5] - 119.0)
+            + w6 * (root.eq-y[6] - 119.0);
+        return min(204.0, max(34.0, 119.0 + dy));
+    }
+
+    // Blue nodes are shelves (right = high shelf, left = low shelf):
+    // flat passband, smooth S transition in log-frequency, then flat shelf plateau.
+    function apply_blue(base: float, i: int, x: float) -> float {
+        if (i >= root.eq-count || !root.eq-clip[i]) { return base; }
+        let xi = root.eq-x[i];
+        let yi = root.eq-y[i];
+        let width = max(36.0, 30.0 + root.eq-spread[i] * 2.0);
+        if (xi >= 300.0) {
+            // High shelf: base on the left, transition, flat plateau at blue gain on the right.
+            if (x >= xi) { return yi; }
+            if (x > xi - width) {
+                let u = (x - (xi - width)) / width;
+                let f = u * u * (3.0 - 2.0 * u);
+                return base + (yi - base) * f;
+            }
+        } else {
+            // Low shelf: flat plateau at blue gain on the left, transition to base on the right.
+            if (x <= xi) { return yi; }
+            if (x < xi + width) {
+                let u = (x - xi) / width;
+                let s = u * u * (3.0 - 2.0 * u);
+                return base + (yi - base) * (1.0 - s);
+            }
+        }
+        return base;
+    }
+
+    function curve_y(x: float) -> float {
+        let y0 = root.base_curve_y(x);
+        let y1 = root.apply_blue(y0, 0, x);
+        let y2 = root.apply_blue(y1, 1, x);
+        let y3 = root.apply_blue(y2, 2, x);
+        let y4 = root.apply_blue(y3, 3, x);
+        let y5 = root.apply_blue(y4, 4, x);
+        let y6 = root.apply_blue(y5, 5, x);
+        return root.apply_blue(y6, 6, x);
+    }
+
+    function find_point(x: length, y: length) -> int {
+        let px = x / 1px + 36.0;
+        let py = y / 1px + 24.0;
+        if (root.eq-count > 0 && abs(px - root.eq-x[0]) < 14.0 && abs(py - root.eq-y[0]) < 14.0) { return 0; }
+        if (root.eq-count > 1 && abs(px - root.eq-x[1]) < 14.0 && abs(py - root.eq-y[1]) < 14.0) { return 1; }
+        if (root.eq-count > 2 && abs(px - root.eq-x[2]) < 14.0 && abs(py - root.eq-y[2]) < 14.0) { return 2; }
+        if (root.eq-count > 3 && abs(px - root.eq-x[3]) < 14.0 && abs(py - root.eq-y[3]) < 14.0) { return 3; }
+        if (root.eq-count > 4 && abs(px - root.eq-x[4]) < 14.0 && abs(py - root.eq-y[4]) < 14.0) { return 4; }
+        if (root.eq-count > 5 && abs(px - root.eq-x[5]) < 14.0 && abs(py - root.eq-y[5]) < 14.0) { return 5; }
+        if (root.eq-count > 6 && abs(px - root.eq-x[6]) < 14.0 && abs(py - root.eq-y[6]) < 14.0) { return 6; }
+        return -1;
+    }
+
+    function add_point(x: length, y: length) -> int {
+        if (root.eq-count >= 7) { return -1; }
+        if (root.find_point(x, y) >= 0) { return -1; }
+        let px = min(535, max(42.0, x / 1px + 36.0));
+        let py = min(204.0, max(34.0, y / 1px + 24.0));
+        let clip = px < 52 || px > 525;
+        let final-y = clip ? 204.0 : py;
+        let idx = root.eq-count == 0 ? 0
+            : px < root.eq-x[0] ? 0
+            : root.eq-count == 1 ? 1
+            : px < root.eq-x[1] ? 1
+            : root.eq-count == 2 ? 2
+            : px < root.eq-x[2] ? 2
+            : root.eq-count == 3 ? 3
+            : px < root.eq-x[3] ? 3
+            : root.eq-count == 4 ? 4
+            : px < root.eq-x[4] ? 4
+            : root.eq-count == 5 ? 5
+            : px < root.eq-x[5] ? 5
+            : 6;
+        if (root.eq-count >= 6 && idx < 6) {
+            root.eq-x[6] = root.eq-x[5];
+            root.eq-y[6] = root.eq-y[5];
+            root.eq-clip[6] = root.eq-clip[5];
+            root.eq-spread[6] = root.eq-spread[5];
+        }
+        if (root.eq-count >= 5 && idx < 5) {
+            root.eq-x[5] = root.eq-x[4];
+            root.eq-y[5] = root.eq-y[4];
+            root.eq-clip[5] = root.eq-clip[4];
+            root.eq-spread[5] = root.eq-spread[4];
+        }
+        if (root.eq-count >= 4 && idx < 4) {
+            root.eq-x[4] = root.eq-x[3];
+            root.eq-y[4] = root.eq-y[3];
+            root.eq-clip[4] = root.eq-clip[3];
+            root.eq-spread[4] = root.eq-spread[3];
+        }
+        if (root.eq-count >= 3 && idx < 3) {
+            root.eq-x[3] = root.eq-x[2];
+            root.eq-y[3] = root.eq-y[2];
+            root.eq-clip[3] = root.eq-clip[2];
+            root.eq-spread[3] = root.eq-spread[2];
+        }
+        if (root.eq-count >= 2 && idx < 2) {
+            root.eq-x[2] = root.eq-x[1];
+            root.eq-y[2] = root.eq-y[1];
+            root.eq-clip[2] = root.eq-clip[1];
+            root.eq-spread[2] = root.eq-spread[1];
+        }
+        if (root.eq-count >= 1 && idx < 1) {
+            root.eq-x[1] = root.eq-x[0];
+            root.eq-y[1] = root.eq-y[0];
+            root.eq-clip[1] = root.eq-clip[0];
+            root.eq-spread[1] = root.eq-spread[0];
+        }
+        root.eq-x[idx] = px;
+        root.eq-y[idx] = final-y;
+        root.eq-clip[idx] = clip;
+        root.eq-spread[idx] = 35.0;
+        root.eq-count += 1;
+        return idx;
+    }
+
+    function move_point(index: int, x: length, y: length) {
+        if (index < 0 || index >= root.eq-count) { return; }
+        let px = x / 1px + 36.0;
+        let py = min(204.0, max(34.0, y / 1px + 24.0));
+        let lower = index > 0 ? root.eq-x[index - 1] + 8.0 : 42.0;
+        let upper = index < root.eq-count - 1 ? root.eq-x[index + 1] - 8.0 : 535;
+        root.eq-x[index] = min(upper, max(lower, px));
+        root.eq-y[index] = py;
+    }
+
+    function node_color(i: int) -> color {
+        if (root.eq-clip[i]) {
+            return #6ea8ff;
+        }
+        if (root.eq-y[i] < 117.5) {
+            return #42e08c;
+        }
+        if (root.eq-y[i] > 120.5) {
+            return #ff5c5c;
+        }
+        return #ffffff;
+    }
+
+    scroll-tick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            let maxs = root.max-scroll / 1px;
+            let pos0 = root.scroll-pos;
+            let v0 = root.scroll-force;
+            // Friction in the scrollable range; F_spring = -k*x - c*v at the edges.
+            let v1 = pos0 < 0.0
+                ? v0 - 0.08 * pos0 - 0.60 * v0
+                : pos0 > maxs
+                ? v0 - 0.08 * (pos0 - maxs) - 0.60 * v0
+                : v0 * 0.95;
+            let raw-pos = pos0 + v1;
+            let pos1 = min(maxs + root.max-overscroll, max(-root.max-overscroll, raw-pos));
+            // If the spring travel limit is hit while still pushing outward, absorb that velocity.
+            let v2 = ((pos1 <= -root.max-overscroll && v1 < 0.0) || (pos1 >= maxs + root.max-overscroll && v1 > 0.0))
+                ? 0.0 : v1;
+            root.scroll-pos = pos1;
+            root.scroll-force = v2;
+            if (abs(v2) < 0.06 && pos1 >= -0.08 && pos1 <= maxs + 0.08) {
+                root.scroll-pos = min(maxs, max(0.0, pos1));
+                root.scroll-force = 0.0;
+                root.scroll-active = false;
+                self.running = false;
+            }
+        }
+    }
+
+    Rectangle {
+        x: 4px; y: 13px;
+        width: parent.width - 8px;
+        height: parent.height - 30px;
+        clip: true;
+
+        viewport := TouchArea {
+            x: 0px; y: 0px;
+            width: parent.width;
+            height: parent.height;
+            scroll-event(event) => {
+                if (event.delta-y != 0) {
+                    root.scroll_by(event.delta-y);
+                    return accept;
+                }
+                reject
+            }
+
+            content := VerticalLayout {
+            x: 24px;
+            y: -root.scroll-pos * 1px;
+            width: parent.width - 48px;
+            padding-top: 17px;
+            padding-bottom: 15px;
+            spacing: 10px;
+            alignment: start;
+
+            // ---- Input from phone ----
+            Rectangle {
+                height: 60px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #5a5d66;
+                background: #0a0a0b;
+
+                Rectangle {
+                    x: 12px; y: 16px;
+                    width: 28px; height: 28px;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: #ffffff;
+                    Text {
+                        text: "MIC";
+                        color: #ffffff;
+                        font-family: "Orbitron";
+                        font-size: 8px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    x: 50px; y: 10px;
+                    text: "Phone microphone";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 15px;
+                }
+                Text {
+                    x: 50px; y: 32px;
+                    text: "48 kHz · mono · PCM 16-bit · available on this phone";
+                    color: #8b93a7;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                }
+                Rectangle {
+                    x: parent.width - 66px; y: 26px;
+                    width: 8px; height: 8px;
+                    border-radius: 4px;
+                    background: #3ddc97;
+                }
+                Text {
+                    x: parent.width - 54px; y: 20px;
+                    width: 42px; height: 20px;
+                    text: "LIVE";
+                    color: #3ddc97;
+                    font-family: "Orbitron";
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // ---- Graph equalizer ----
+            HorizontalLayout {
+                height: 22px;
+                spacing: 8px;
+                Text {
+                    text: "Graph Equalizer";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "double-click add node · click selects · drag x/y";
+                    color: #5a5d66;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                height: 228px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #3a3d45;
+                background: #0e0f12;
+                clip: true;
+
+                    Rectangle { x: 65.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 86.7px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 116.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 127.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 137.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 146.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 183.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 234.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 255.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 284.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 295.9px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 305.7px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 314.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 351.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 402.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 423.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 453.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 464.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 474.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 482.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 520.0px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
+                    Rectangle { x: 36.0px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 103.0px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 153.7px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 204.3px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 271.3px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 322.0px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 372.7px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 439.7px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 490.3px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 541.0px; y: 24px; width: 1px; height: 190px; background: #313640; }
+                    Rectangle { x: 36px; y: 34.0px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 76.5px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 93.5px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 106.25px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 119.0px; width: 505px; height: 1px; background: #3d424d; }
+                    Rectangle { x: 36px; y: 131.75px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 144.5px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 161.5px; width: 505px; height: 1px; background: #292d35; }
+                    Rectangle { x: 36px; y: 204.0px; width: 505px; height: 1px; background: #292d35; }
+
+                    Text { x: 21.0px; y: 8px; width: 30px; text: "20"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 88.0px; y: 8px; width: 30px; text: "50"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 138.7px; y: 8px; width: 30px; text: "100"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 189.3px; y: 8px; width: 30px; text: "200"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 256.3px; y: 8px; width: 30px; text: "500"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 307.0px; y: 8px; width: 30px; text: "1k"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 357.7px; y: 8px; width: 30px; text: "2k"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 424.7px; y: 8px; width: 30px; text: "5k"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 475.3px; y: 8px; width: 30px; text: "10k"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+                    Text { x: 526.0px; y: 8px; width: 30px; text: "20k"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: center; }
+
+                    Text { x: 545px; y: 29.0px; width: 22px; text: "+20"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 71.5px; width: 22px; text: "+10"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 88.5px; width: 22px; text: "+6"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 101.25px; width: 22px; text: "+3"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 114.0px; width: 22px; text: "0"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 126.75px; width: 22px; text: "-3"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 139.5px; width: 22px; text: "-6"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 156.5px; width: 22px; text: "-10"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+                    Text { x: 545px; y: 199.0px; width: 22px; text: "-20"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
+
+                    // sampled flat/equalizer response fill (green above 0 dB, red below)
+                    Path {
+                        x: 0px; y: 0px;
+                        width: parent.width; height: 228px;
+                        viewbox-width: 647.413; viewbox-height: 228;
+                        stroke: transparent;
+                        fill: @linear-gradient(180deg, #2fe08c99 0%, #2fe08c00 52.19%, #ff4d4d00 52.19%, #ff4d4d99 100%);
+                        MoveTo { x: 36; y: 119; }
+                        LineTo { x: 36; y: root.curve_y(36.0); }
+                        LineTo { x: 41.0; y: root.curve_y(41.0); }
+                        LineTo { x: 46.0; y: root.curve_y(46.0); }
+                        LineTo { x: 51.0; y: root.curve_y(51.0); }
+                        LineTo { x: 56.0; y: root.curve_y(56.0); }
+                        LineTo { x: 61.0; y: root.curve_y(61.0); }
+                        LineTo { x: 66.0; y: root.curve_y(66.0); }
+                        LineTo { x: 71.0; y: root.curve_y(71.0); }
+                        LineTo { x: 76.0; y: root.curve_y(76.0); }
+                        LineTo { x: 81.0; y: root.curve_y(81.0); }
+                        LineTo { x: 86.0; y: root.curve_y(86.0); }
+                        LineTo { x: 91.0; y: root.curve_y(91.0); }
+                        LineTo { x: 96.0; y: root.curve_y(96.0); }
+                        LineTo { x: 101.0; y: root.curve_y(101.0); }
+                        LineTo { x: 106.0; y: root.curve_y(106.0); }
+                        LineTo { x: 111.0; y: root.curve_y(111.0); }
+                        LineTo { x: 116.0; y: root.curve_y(116.0); }
+                        LineTo { x: 121.0; y: root.curve_y(121.0); }
+                        LineTo { x: 126.0; y: root.curve_y(126.0); }
+                        LineTo { x: 131.0; y: root.curve_y(131.0); }
+                        LineTo { x: 136.0; y: root.curve_y(136.0); }
+                        LineTo { x: 141.0; y: root.curve_y(141.0); }
+                        LineTo { x: 146.0; y: root.curve_y(146.0); }
+                        LineTo { x: 151.0; y: root.curve_y(151.0); }
+                        LineTo { x: 156.0; y: root.curve_y(156.0); }
+                        LineTo { x: 161.0; y: root.curve_y(161.0); }
+                        LineTo { x: 166.0; y: root.curve_y(166.0); }
+                        LineTo { x: 171.0; y: root.curve_y(171.0); }
+                        LineTo { x: 176.0; y: root.curve_y(176.0); }
+                        LineTo { x: 181.0; y: root.curve_y(181.0); }
+                        LineTo { x: 186.0; y: root.curve_y(186.0); }
+                        LineTo { x: 191.0; y: root.curve_y(191.0); }
+                        LineTo { x: 196.0; y: root.curve_y(196.0); }
+                        LineTo { x: 201.0; y: root.curve_y(201.0); }
+                        LineTo { x: 206.0; y: root.curve_y(206.0); }
+                        LineTo { x: 211.0; y: root.curve_y(211.0); }
+                        LineTo { x: 216.0; y: root.curve_y(216.0); }
+                        LineTo { x: 221.0; y: root.curve_y(221.0); }
+                        LineTo { x: 226.0; y: root.curve_y(226.0); }
+                        LineTo { x: 231.0; y: root.curve_y(231.0); }
+                        LineTo { x: 236.0; y: root.curve_y(236.0); }
+                        LineTo { x: 241.0; y: root.curve_y(241.0); }
+                        LineTo { x: 246.0; y: root.curve_y(246.0); }
+                        LineTo { x: 251.0; y: root.curve_y(251.0); }
+                        LineTo { x: 256.0; y: root.curve_y(256.0); }
+                        LineTo { x: 261.0; y: root.curve_y(261.0); }
+                        LineTo { x: 266.0; y: root.curve_y(266.0); }
+                        LineTo { x: 271.0; y: root.curve_y(271.0); }
+                        LineTo { x: 276.0; y: root.curve_y(276.0); }
+                        LineTo { x: 281.0; y: root.curve_y(281.0); }
+                        LineTo { x: 286.0; y: root.curve_y(286.0); }
+                        LineTo { x: 291.0; y: root.curve_y(291.0); }
+                        LineTo { x: 296.0; y: root.curve_y(296.0); }
+                        LineTo { x: 301.0; y: root.curve_y(301.0); }
+                        LineTo { x: 306.0; y: root.curve_y(306.0); }
+                        LineTo { x: 311.0; y: root.curve_y(311.0); }
+                        LineTo { x: 316.0; y: root.curve_y(316.0); }
+                        LineTo { x: 321.0; y: root.curve_y(321.0); }
+                        LineTo { x: 326.0; y: root.curve_y(326.0); }
+                        LineTo { x: 331.0; y: root.curve_y(331.0); }
+                        LineTo { x: 336.0; y: root.curve_y(336.0); }
+                        LineTo { x: 341.0; y: root.curve_y(341.0); }
+                        LineTo { x: 346.0; y: root.curve_y(346.0); }
+                        LineTo { x: 351.0; y: root.curve_y(351.0); }
+                        LineTo { x: 356.0; y: root.curve_y(356.0); }
+                        LineTo { x: 361.0; y: root.curve_y(361.0); }
+                        LineTo { x: 366.0; y: root.curve_y(366.0); }
+                        LineTo { x: 371.0; y: root.curve_y(371.0); }
+                        LineTo { x: 376.0; y: root.curve_y(376.0); }
+                        LineTo { x: 381.0; y: root.curve_y(381.0); }
+                        LineTo { x: 386.0; y: root.curve_y(386.0); }
+                        LineTo { x: 391.0; y: root.curve_y(391.0); }
+                        LineTo { x: 396.0; y: root.curve_y(396.0); }
+                        LineTo { x: 401.0; y: root.curve_y(401.0); }
+                        LineTo { x: 406.0; y: root.curve_y(406.0); }
+                        LineTo { x: 411.0; y: root.curve_y(411.0); }
+                        LineTo { x: 416.0; y: root.curve_y(416.0); }
+                        LineTo { x: 421.0; y: root.curve_y(421.0); }
+                        LineTo { x: 426.0; y: root.curve_y(426.0); }
+                        LineTo { x: 431.0; y: root.curve_y(431.0); }
+                        LineTo { x: 436.0; y: root.curve_y(436.0); }
+                        LineTo { x: 441.0; y: root.curve_y(441.0); }
+                        LineTo { x: 446.0; y: root.curve_y(446.0); }
+                        LineTo { x: 451.0; y: root.curve_y(451.0); }
+                        LineTo { x: 456.0; y: root.curve_y(456.0); }
+                        LineTo { x: 461.0; y: root.curve_y(461.0); }
+                        LineTo { x: 466.0; y: root.curve_y(466.0); }
+                        LineTo { x: 471.0; y: root.curve_y(471.0); }
+                        LineTo { x: 476.0; y: root.curve_y(476.0); }
+                        LineTo { x: 481.0; y: root.curve_y(481.0); }
+                        LineTo { x: 486.0; y: root.curve_y(486.0); }
+                        LineTo { x: 491.0; y: root.curve_y(491.0); }
+                        LineTo { x: 496.0; y: root.curve_y(496.0); }
+                        LineTo { x: 501.0; y: root.curve_y(501.0); }
+                        LineTo { x: 506.0; y: root.curve_y(506.0); }
+                        LineTo { x: 511.0; y: root.curve_y(511.0); }
+                        LineTo { x: 516.0; y: root.curve_y(516.0); }
+                        LineTo { x: 521.0; y: root.curve_y(521.0); }
+                        LineTo { x: 526.0; y: root.curve_y(526.0); }
+                        LineTo { x: 531.0; y: root.curve_y(531.0); }
+                        LineTo { x: 536.0; y: root.curve_y(536.0); }
+                        LineTo { x: 541.0; y: root.curve_y(541.0); }
+                        LineTo { x: 541; y: 119; }
+                        Close {}
+                    }
+                    // continuous sampled white response curve
+                    Path {
+                        x: 0px; y: 0px;
+                        width: parent.width; height: 228px;
+                        viewbox-width: 647.413; viewbox-height: 228;
+                        fill: transparent;
+                        stroke: #ffffff;
+                        stroke-width: 2.5px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        MoveTo { x: 36; y: root.curve_y(36.0); }
+                        LineTo { x: 36.0; y: root.curve_y(36.0); }
+                        LineTo { x: 41.0; y: root.curve_y(41.0); }
+                        LineTo { x: 46.0; y: root.curve_y(46.0); }
+                        LineTo { x: 51.0; y: root.curve_y(51.0); }
+                        LineTo { x: 56.0; y: root.curve_y(56.0); }
+                        LineTo { x: 61.0; y: root.curve_y(61.0); }
+                        LineTo { x: 66.0; y: root.curve_y(66.0); }
+                        LineTo { x: 71.0; y: root.curve_y(71.0); }
+                        LineTo { x: 76.0; y: root.curve_y(76.0); }
+                        LineTo { x: 81.0; y: root.curve_y(81.0); }
+                        LineTo { x: 86.0; y: root.curve_y(86.0); }
+                        LineTo { x: 91.0; y: root.curve_y(91.0); }
+                        LineTo { x: 96.0; y: root.curve_y(96.0); }
+                        LineTo { x: 101.0; y: root.curve_y(101.0); }
+                        LineTo { x: 106.0; y: root.curve_y(106.0); }
+                        LineTo { x: 111.0; y: root.curve_y(111.0); }
+                        LineTo { x: 116.0; y: root.curve_y(116.0); }
+                        LineTo { x: 121.0; y: root.curve_y(121.0); }
+                        LineTo { x: 126.0; y: root.curve_y(126.0); }
+                        LineTo { x: 131.0; y: root.curve_y(131.0); }
+                        LineTo { x: 136.0; y: root.curve_y(136.0); }
+                        LineTo { x: 141.0; y: root.curve_y(141.0); }
+                        LineTo { x: 146.0; y: root.curve_y(146.0); }
+                        LineTo { x: 151.0; y: root.curve_y(151.0); }
+                        LineTo { x: 156.0; y: root.curve_y(156.0); }
+                        LineTo { x: 161.0; y: root.curve_y(161.0); }
+                        LineTo { x: 166.0; y: root.curve_y(166.0); }
+                        LineTo { x: 171.0; y: root.curve_y(171.0); }
+                        LineTo { x: 176.0; y: root.curve_y(176.0); }
+                        LineTo { x: 181.0; y: root.curve_y(181.0); }
+                        LineTo { x: 186.0; y: root.curve_y(186.0); }
+                        LineTo { x: 191.0; y: root.curve_y(191.0); }
+                        LineTo { x: 196.0; y: root.curve_y(196.0); }
+                        LineTo { x: 201.0; y: root.curve_y(201.0); }
+                        LineTo { x: 206.0; y: root.curve_y(206.0); }
+                        LineTo { x: 211.0; y: root.curve_y(211.0); }
+                        LineTo { x: 216.0; y: root.curve_y(216.0); }
+                        LineTo { x: 221.0; y: root.curve_y(221.0); }
+                        LineTo { x: 226.0; y: root.curve_y(226.0); }
+                        LineTo { x: 231.0; y: root.curve_y(231.0); }
+                        LineTo { x: 236.0; y: root.curve_y(236.0); }
+                        LineTo { x: 241.0; y: root.curve_y(241.0); }
+                        LineTo { x: 246.0; y: root.curve_y(246.0); }
+                        LineTo { x: 251.0; y: root.curve_y(251.0); }
+                        LineTo { x: 256.0; y: root.curve_y(256.0); }
+                        LineTo { x: 261.0; y: root.curve_y(261.0); }
+                        LineTo { x: 266.0; y: root.curve_y(266.0); }
+                        LineTo { x: 271.0; y: root.curve_y(271.0); }
+                        LineTo { x: 276.0; y: root.curve_y(276.0); }
+                        LineTo { x: 281.0; y: root.curve_y(281.0); }
+                        LineTo { x: 286.0; y: root.curve_y(286.0); }
+                        LineTo { x: 291.0; y: root.curve_y(291.0); }
+                        LineTo { x: 296.0; y: root.curve_y(296.0); }
+                        LineTo { x: 301.0; y: root.curve_y(301.0); }
+                        LineTo { x: 306.0; y: root.curve_y(306.0); }
+                        LineTo { x: 311.0; y: root.curve_y(311.0); }
+                        LineTo { x: 316.0; y: root.curve_y(316.0); }
+                        LineTo { x: 321.0; y: root.curve_y(321.0); }
+                        LineTo { x: 326.0; y: root.curve_y(326.0); }
+                        LineTo { x: 331.0; y: root.curve_y(331.0); }
+                        LineTo { x: 336.0; y: root.curve_y(336.0); }
+                        LineTo { x: 341.0; y: root.curve_y(341.0); }
+                        LineTo { x: 346.0; y: root.curve_y(346.0); }
+                        LineTo { x: 351.0; y: root.curve_y(351.0); }
+                        LineTo { x: 356.0; y: root.curve_y(356.0); }
+                        LineTo { x: 361.0; y: root.curve_y(361.0); }
+                        LineTo { x: 366.0; y: root.curve_y(366.0); }
+                        LineTo { x: 371.0; y: root.curve_y(371.0); }
+                        LineTo { x: 376.0; y: root.curve_y(376.0); }
+                        LineTo { x: 381.0; y: root.curve_y(381.0); }
+                        LineTo { x: 386.0; y: root.curve_y(386.0); }
+                        LineTo { x: 391.0; y: root.curve_y(391.0); }
+                        LineTo { x: 396.0; y: root.curve_y(396.0); }
+                        LineTo { x: 401.0; y: root.curve_y(401.0); }
+                        LineTo { x: 406.0; y: root.curve_y(406.0); }
+                        LineTo { x: 411.0; y: root.curve_y(411.0); }
+                        LineTo { x: 416.0; y: root.curve_y(416.0); }
+                        LineTo { x: 421.0; y: root.curve_y(421.0); }
+                        LineTo { x: 426.0; y: root.curve_y(426.0); }
+                        LineTo { x: 431.0; y: root.curve_y(431.0); }
+                        LineTo { x: 436.0; y: root.curve_y(436.0); }
+                        LineTo { x: 441.0; y: root.curve_y(441.0); }
+                        LineTo { x: 446.0; y: root.curve_y(446.0); }
+                        LineTo { x: 451.0; y: root.curve_y(451.0); }
+                        LineTo { x: 456.0; y: root.curve_y(456.0); }
+                        LineTo { x: 461.0; y: root.curve_y(461.0); }
+                        LineTo { x: 466.0; y: root.curve_y(466.0); }
+                        LineTo { x: 471.0; y: root.curve_y(471.0); }
+                        LineTo { x: 476.0; y: root.curve_y(476.0); }
+                        LineTo { x: 481.0; y: root.curve_y(481.0); }
+                        LineTo { x: 486.0; y: root.curve_y(486.0); }
+                        LineTo { x: 491.0; y: root.curve_y(491.0); }
+                        LineTo { x: 496.0; y: root.curve_y(496.0); }
+                        LineTo { x: 501.0; y: root.curve_y(501.0); }
+                        LineTo { x: 506.0; y: root.curve_y(506.0); }
+                        LineTo { x: 511.0; y: root.curve_y(511.0); }
+                        LineTo { x: 516.0; y: root.curve_y(516.0); }
+                        LineTo { x: 521.0; y: root.curve_y(521.0); }
+                        LineTo { x: 526.0; y: root.curve_y(526.0); }
+                        LineTo { x: 531.0; y: root.curve_y(531.0); }
+                        LineTo { x: 536.0; y: root.curve_y(536.0); }
+                        LineTo { x: 541.0; y: root.curve_y(541.0); }
+                    }
+
+                    // graph interaction: drag point, click to select, double-click to add
+                    TouchArea {
+                        x: 36px; y: 24px;
+                        width: 505px; height: 190px;
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.left) {
+                                if (event.kind == PointerEventKind.down) {
+                                    let idx = root.find_point(self.mouse-x, self.mouse-y);
+                                    root.drag-index = idx;
+                                    root.drag-moved = false;
+                                    if (idx >= 0) {
+                                        root.was-selected = root.selected == idx;
+                                        root.selected = idx;
+                                    } else {
+                                        root.was-selected = false;
+                                    }
+                                } else if (event.kind == PointerEventKind.up) {
+                                    root.drag-index = -1;
+                                }
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && root.drag-index >= 0) {
+                                if (abs(self.mouse-x / 1px - root.eq-x[root.drag-index]) > 3.0 ||
+                                    abs(self.mouse-y / 1px + 24.0 - root.eq-y[root.drag-index]) > 3.0) {
+                                    root.drag-moved = true;
+                                }
+                                if (root.drag-moved) {
+                                    root.move_point(root.drag-index, self.mouse-x, self.mouse-y);
+                                }
+                            }
+                        }
+                        clicked => {
+                            if (!root.drag-moved) {
+                                let idx = root.find_point(self.mouse-x, self.mouse-y);
+                                if (idx >= 0) {
+                                    if (root.was-selected) { root.selected = -1; }
+                                } else {
+                                    root.selected = -1;
+                                }
+                            }
+                        }
+                        double-clicked => {
+                            let added = root.add_point(self.mouse-x, self.mouse-y);
+                            if (added >= 0) { root.selected = added; }
+                        }
+                    }
+
+                    if root.eq-count > 0: Rectangle {
+                        x: root.eq-x[0] * 1px - 11px;
+                        y: root.eq-y[0] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 0 ? #ffffff : transparent;
+                        background: root.node_color(0).with-alpha(root.selected == 0 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 0: Rectangle {
+                        x: root.eq-x[0] * 1px - 5px;
+                        y: root.eq-y[0] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(0);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 1: Rectangle {
+                        x: root.eq-x[1] * 1px - 11px;
+                        y: root.eq-y[1] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 1 ? #ffffff : transparent;
+                        background: root.node_color(1).with-alpha(root.selected == 1 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 1: Rectangle {
+                        x: root.eq-x[1] * 1px - 5px;
+                        y: root.eq-y[1] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(1);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 2: Rectangle {
+                        x: root.eq-x[2] * 1px - 11px;
+                        y: root.eq-y[2] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 2 ? #ffffff : transparent;
+                        background: root.node_color(2).with-alpha(root.selected == 2 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 2: Rectangle {
+                        x: root.eq-x[2] * 1px - 5px;
+                        y: root.eq-y[2] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(2);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 3: Rectangle {
+                        x: root.eq-x[3] * 1px - 11px;
+                        y: root.eq-y[3] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 3 ? #ffffff : transparent;
+                        background: root.node_color(3).with-alpha(root.selected == 3 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 3: Rectangle {
+                        x: root.eq-x[3] * 1px - 5px;
+                        y: root.eq-y[3] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(3);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 4: Rectangle {
+                        x: root.eq-x[4] * 1px - 11px;
+                        y: root.eq-y[4] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 4 ? #ffffff : transparent;
+                        background: root.node_color(4).with-alpha(root.selected == 4 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 4: Rectangle {
+                        x: root.eq-x[4] * 1px - 5px;
+                        y: root.eq-y[4] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(4);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 5: Rectangle {
+                        x: root.eq-x[5] * 1px - 11px;
+                        y: root.eq-y[5] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 5 ? #ffffff : transparent;
+                        background: root.node_color(5).with-alpha(root.selected == 5 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 5: Rectangle {
+                        x: root.eq-x[5] * 1px - 5px;
+                        y: root.eq-y[5] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(5);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+                    if root.eq-count > 6: Rectangle {
+                        x: root.eq-x[6] * 1px - 11px;
+                        y: root.eq-y[6] * 1px - 11px;
+                        width: 22px; height: 22px;
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: root.selected == 6 ? #ffffff : transparent;
+                        background: root.node_color(6).with-alpha(root.selected == 6 ? 0.30 : 0.20);
+                    }
+                    if root.eq-count > 6: Rectangle {
+                        x: root.eq-x[6] * 1px - 5px;
+                        y: root.eq-y[6] * 1px - 5px;
+                        width: 10px; height: 10px;
+                        border-radius: 5px;
+                        background: root.node_color(6);
+                        border-width: 1px;
+                        border-color: #ffffffcc;
+                    }
+
+                    // Gain + Spread vertical sliders appear beside the graph for the selected node.
+                    if root.selected >= 0 && root.selected < root.eq-count: HorizontalLayout {
+                        x: 568px; y: 16px;
+                        width: 74px; height: 158px;
+                        spacing: 6px;
+                        VSlider {
+                            label: "GAIN";
+                            value: root.sel-gain;
+                            minimum: -20; maximum: 20;
+                            suffix: " dB";
+                            tone: root.sel-gain / 20.0;
+                            changed(v) => { root.set_selected_gain(v); }
+                        }
+                        VSlider {
+                            label: "SPREAD";
+                            value: root.sel-spread;
+                            minimum: 0; maximum: 100;
+                            suffix: "%";
+                            tone: 0.0;
+                            changed(v) => { root.set_selected_spread(v); }
+                        }
+                    }
+                    if root.selected >= 0 && root.selected < root.eq-count: remove-btn := Rectangle {
+                        x: 568px; y: 181px;
+                        width: 74px; height: 26px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #ff5c5c55;
+                        background: remove-touch.has-hover ? #ff4d4d40 : #ff4d4d22;
+
+                        Text {
+                            text: "REMOVE";
+                            color: #ff9b9b;
+                            font-family: "Orbitron";
+                            font-size: 8px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        remove-touch := TouchArea {
+                            clicked => { root.remove_point(root.selected); }
+                        }
+                    }
+            }
+
+            // ---- Noise cancellation modes ----
+            Rectangle {
+                height: 46px + root.anc-info-progress * 100px
+                    + root.anc-options-progress * (104px + root.anc-adv-progress * 46px) + 8px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #d5dae2;
+                background: #0a0a0b;
+
+                Text {
+                    x: 16px; y: 10px;
+                    height: 28px;
+                    text: "Noise Cancellation";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 16px;
+                    vertical-alignment: center;
+                }
+                NoiseModeSwitch {
+                    x: parent.width - self.width - 12px;
+                    y: 7px;
+                    mode <=> root.anc-mode;
+                }
+
+                // Infographic collapses smoothly when ON / ADVANCE is selected.
+                Rectangle {
+                    x: 0px; y: 46px;
+                    width: parent.width;
+                    height: root.anc-info-progress * 100px;
+                    opacity: root.anc-info-progress;
+                    clip: true;
+
+                    // Vertical separators between the four modes.
+                    Rectangle { x: parent.width * 0.25; y: 0px; width: 1px; height: 88px; background: #7e838d; }
+                    Rectangle { x: parent.width * 0.50; y: 0px; width: 1px; height: 88px; background: #7e838d; }
+                    Rectangle { x: parent.width * 0.75; y: 0px; width: 1px; height: 88px; background: #7e838d; }
+
+                    HorizontalLayout {
+                        x: 0px; y: 2px;
+                        width: parent.width;
+                        height: 88px;
+                        spacing: 0px;
+
+                    NoiseFeature {
+                        label: "Dual Mic";
+                        icon-path: "M32 4 C36.4 4 40 7.6 40 12 L40 22 C40 26.4 36.4 30 32 30 C27.6 30 24 26.4 24 22 L24 12 C24 7.6 27.6 4 32 4 Z M18 24 L18 29 C18 36.7 24.3 43 32 43 C39.7 43 46 36.7 46 29 L46 24 M32 43 L32 51 M22 51 L42 51 M13 19 C9 23 9 29 13 33 M8 15 C3 21 3 31 8 37 M51 19 C55 23 55 29 51 33 M56 15 C61 21 61 31 56 37";
+                    }
+                    NoiseFeature {
+                        label: "Noise Reduction";
+                        icon-path: "M8 26 L8 30 M14 21 L14 35 M20 15 L20 41 M26 8 L26 48 M32 17 L32 39 M38 23 L38 33 M51 18.5 A10.5 10.5 0 1 0 51 39.5 A10.5 10.5 0 1 0 51 18.5 Z M43.6 21.6 L58.4 36.4";
+                    }
+                    NoiseFeature {
+                        label: "Clear Voice";
+                        icon-path: "M15 52 L15 42 C8 37 7 27 11 19 C16 8 29 5 39 12 C45 17 47 23 44 28 L50 35 L43 36 L43 41 C41 45 36 46 31 44 L31 52 L15 52 M55 25 C59 29 59 36 55 40 M60 20 C64 26 64 38 60 44";
+                    }
+                    NoiseFeature {
+                        label: "Clean Audio";
+                        icon-path: "M14 33 L14 27 C14 16 22 8 32 8 C42 8 50 16 50 27 L50 33 M14 31 C10 31 8 34 8 38 L8 44 C8 48 10 51 14 51 C17 51 19 49 19 46 L19 36 C19 33 17 31 14 31 Z M50 31 C54 31 56 34 56 38 L56 44 C56 48 54 51 50 51 C47 51 45 49 45 46 L45 36 C45 33 47 31 50 31 Z";
+                    }
+                    }
+                }
+
+                // Mode options: ON = normal reduction, ADVANCE = reference-mic cancellation.
+                Rectangle {
+                    x: 0px; y: 46px + root.anc-info-progress * 100px;
+                    width: parent.width;
+                    height: root.anc-options-progress * (104px + root.anc-adv-progress * 46px);
+                    opacity: root.anc-options-progress;
+
+                    // ADVANCE: secondary/reference microphone selector.
+                    Rectangle {
+                        x: 0px; y: 4px;
+                        width: parent.width;
+                        height: root.anc-adv-progress * 38px;
+                        opacity: root.anc-adv-alpha;
+                        visible: root.anc-adv-alpha > 0.01;
+                        clip: true;
+
+                        Text {
+                            x: 24px; y: 0px;
+                            height: 34px;
+                            text: "Background noise mic";
+                            color: #c9cfdb;
+                            font-family: "Orbitron";
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: parent.width - 24px - self.width;
+                            y: 0px;
+                            width: 230px; height: 34px;
+                            border-radius: 10px;
+                            border-width: 2px;
+                            border-color: #ffffff;
+                            background: mic-pill-touch.has-hover ? #1c1c20 : #141416;
+
+                            Text {
+                                x: 12px; y: 0px;
+                                height: parent.height;
+                                text: root.reference-mics[root.selected-reference];
+                                color: #f2f3f9;
+                                font-family: "Orbitron";
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                x: parent.width - 34px; y: 0px;
+                                width: 34px; height: parent.height;
+                                background: #ffffff;
+                                border-top-right-radius: 8px;
+                                border-bottom-right-radius: 8px;
+                            }
+                            mic-pill-touch := TouchArea {
+                                clicked => { root.mic-menu-open = !root.mic-menu-open; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        x: 24px; y: 10px + root.anc-adv-progress * 42px;
+                        width: parent.width - 48px;
+                        height: 92px;
+                        spacing: 18px;
+                        opacity: root.anc-on-alpha;
+                        visible: root.anc-on-alpha > 0.01;
+
+                        ParamKnob { label: "Noise Reduction"; unit: "%"; value: 70; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Sensitivity"; unit: "%"; value: 55; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Ambient Floor"; unit: " dB"; value: -42; minimum: -80; maximum: 0; }
+                        ParamKnob { label: "Smoothness"; unit: "%"; value: 40; minimum: 0; maximum: 100; }
+                    }
+
+                    HorizontalLayout {
+                        x: 24px; y: 10px + root.anc-adv-progress * 42px;
+                        width: parent.width - 48px;
+                        height: 92px;
+                        spacing: 18px;
+                        opacity: root.anc-adv-alpha;
+                        visible: root.anc-adv-alpha > 0.01;
+
+                        ParamKnob { label: "Noise Reduction"; unit: "%"; value: 75; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Reference Mix"; unit: "%"; value: 55; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Adapt Speed"; unit: "%"; value: 45; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Ambient Floor"; unit: " dB"; value: -45; minimum: -80; maximum: 0; }
+                    }
+                }
+            }
+
+            // ---- Effects & Processing ----
+            HorizontalLayout {
+                height: 46px;
+                spacing: 10px;
+                Text {
+                    text: "Effect and Processing";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 17px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: 128px;
+                    height: 38px;
+                    border-radius: 11px;
+                    border-width: 2px;
+                    border-color: #ffffff;
+                    background: add-hover.has-hover ? #1c1c20 : #141416;
+
+                    Text {
+                        x: 14px; y: 0px;
+                        height: parent.height;
+                        text: "Add";
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: parent.width - 36px; y: 0px;
+                        width: 36px; height: parent.height;
+                        background: #ffffff;
+                        border-top-right-radius: 9px;
+                        border-bottom-right-radius: 9px;
+                    }
+                    add-hover := TouchArea {
+                        clicked => { root.add-menu-open = !root.add-menu-open; }
+                    }
+                }
+            }
+
+            // Added effects collapse/expand with height + opacity transitions.
+            VerticalLayout {
+                spacing: 0px;
+
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[0] ? 152px : 0px;
+                    opacity: root.effect-active[0] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Echo"; tag: "TIME";
+                        removed() => { root.effect-active[0] = false; }
+                        ParamKnob { label: "Time"; unit: " ms"; value: 180; minimum: 20; maximum: 600; }
+                        ParamKnob { label: "Feedback"; unit: "%"; value: 35; minimum: 0; maximum: 90; }
+                        ParamKnob { label: "Mix"; unit: "%"; value: 25; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[1] ? 152px : 0px;
+                    opacity: root.effect-active[1] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Delay"; tag: "TIME";
+                        removed() => { root.effect-active[1] = false; }
+                        ParamKnob { label: "Time"; unit: " ms"; value: 320; minimum: 20; maximum: 900; }
+                        ParamKnob { label: "Mix"; unit: "%"; value: 20; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Feedback"; unit: "%"; value: 15; minimum: 0; maximum: 90; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[2] ? 152px : 0px;
+                    opacity: root.effect-active[2] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Slapback"; tag: "TIME";
+                        removed() => { root.effect-active[2] = false; }
+                        ParamKnob { label: "Delay"; unit: " ms"; value: 90; minimum: 20; maximum: 250; }
+                        ParamKnob { label: "Level"; unit: "%"; value: 30; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Tone"; unit: "%"; value: 45; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[3] ? 152px : 0px;
+                    opacity: root.effect-active[3] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Reverb"; tag: "SPACE";
+                        removed() => { root.effect-active[3] = false; }
+                        ParamKnob { label: "Room"; unit: "%"; value: 55; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Decay"; unit: "%"; value: 45; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Wet"; unit: "%"; value: 22; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Pre-delay"; unit: " ms"; value: 20; minimum: 0; maximum: 200; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[4] ? 152px : 0px;
+                    opacity: root.effect-active[4] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Chorus"; tag: "MOD";
+                        removed() => { root.effect-active[4] = false; }
+                        ParamKnob { label: "Rate"; unit: " Hz"; value: 1; minimum: 0; maximum: 10; }
+                        ParamKnob { label: "Depth"; unit: "%"; value: 45; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Mix"; unit: "%"; value: 30; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[5] ? 152px : 0px;
+                    opacity: root.effect-active[5] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Autotune"; tag: "PITCH";
+                        removed() => { root.effect-active[5] = false; }
+                        ParamKnob { label: "Strength"; unit: "%"; value: 80; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Speed"; unit: " ms"; value: 25; minimum: 1; maximum: 200; }
+                        ParamKnob { label: "Retune"; unit: "%"; value: 65; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[6] ? 152px : 0px;
+                    opacity: root.effect-active[6] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Pitch Correction"; tag: "PITCH";
+                        removed() => { root.effect-active[6] = false; }
+                        ParamKnob { label: "Amount"; unit: "%"; value: 65; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Shift"; unit: " st"; value: 0; minimum: -12; maximum: 12; }
+                        ParamKnob { label: "Formant"; unit: "%"; value: 50; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[7] ? 152px : 0px;
+                    opacity: root.effect-active[7] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Vocoder"; tag: "VOICE";
+                        removed() => { root.effect-active[7] = false; }
+                        ParamKnob { label: "Bands"; unit: ""; value: 16; minimum: 4; maximum: 32; }
+                        ParamKnob { label: "Attack"; unit: " ms"; value: 15; minimum: 1; maximum: 100; }
+                        ParamKnob { label: "Mix"; unit: "%"; value: 45; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[8] ? 152px : 0px;
+                    opacity: root.effect-active[8] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Distortion"; tag: "DRIVE";
+                        removed() => { root.effect-active[8] = false; }
+                        ParamKnob { label: "Drive"; unit: "%"; value: 30; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Tone"; unit: "%"; value: 55; minimum: 0; maximum: 100; }
+                        ParamKnob { label: "Mix"; unit: "%"; value: 20; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[9] ? 152px : 0px;
+                    opacity: root.effect-active[9] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Compressor"; tag: "DYNAMICS";
+                        removed() => { root.effect-active[9] = false; }
+                        ParamKnob { label: "Threshold"; unit: " dB"; value: -18; minimum: -60; maximum: 0; }
+                        ParamKnob { label: "Ratio"; unit: ":1"; value: 3; minimum: 1; maximum: 10; }
+                        ParamKnob { label: "Makeup"; unit: " dB"; value: 2; minimum: 0; maximum: 24; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[10] ? 152px : 0px;
+                    opacity: root.effect-active[10] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "De-esser"; tag: "DYNAMICS";
+                        removed() => { root.effect-active[10] = false; }
+                        ParamKnob { label: "Threshold"; unit: " dB"; value: -24; minimum: -60; maximum: 0; }
+                        ParamKnob { label: "Amount"; unit: "%"; value: 40; minimum: 0; maximum: 100; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.effect-active[11] ? 152px : 0px;
+                    opacity: root.effect-active[11] ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 750ms; easing: ease-in-out; }
+                    EffectCard {
+                        y: 0px; width: parent.width; height: 142px;
+                        title: "Limiter"; tag: "OUTPUT";
+                        removed() => { root.effect-active[11] = false; }
+                        ParamKnob { label: "Ceiling"; unit: " dB"; value: -1; minimum: -12; maximum: 0; }
+                        ParamKnob { label: "Release"; unit: " ms"; value: 50; minimum: 5; maximum: 500; }
+                    }
+                }
+            }
+            Rectangle { height: 8px; }
+            }
+        }
+    }
+
+    // Floating Add dropdown: opens downward when there is room, otherwise flips upward.
+    if root.add-menu-progress > 0.001: Rectangle {
+        x: viewport.width - 306px;
+        y: (root.fx-menu-open-up
+            ? root.fx-menu-top-open + root.fx-menu-height * (1.0 - root.add-menu-progress)
+            : root.fx-menu-top-down) * 1px;
+        width: 286px;
+        height: root.add-menu-progress * root.fx-menu-height * 1px;
+        opacity: root.add-menu-progress;
+        clip: true;
+
+        Rectangle {
+            y: root.fx-menu-open-up ? -(1.0 - root.add-menu-progress) * root.fx-menu-height * 1px : 0px;
+            width: 286px;
+            height: root.fx-menu-height * 1px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            ScrollView {
+                x: 2px; y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                content-width: parent.width - 4px;
+                content-height: root.effect-options.length * 44px + 8px;
+                content-y: 0px;
+                mouse-drag-pan-enabled: true;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                VerticalLayout {
+                    width: parent.width;
+                    padding: 4px;
+                    spacing: 0px;
+                    for item[i] in root.effect-options: EffectMenuItem {
+                        label: item;
+                        active: root.effect-active[i];
+                        picked() => {
+                            root.effect-active[i] = !root.effect-active[i];
+                            root.add-menu-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating ADVANCE reference-microphone dropdown.
+    if root.anc-adv-progress > 0.01 && root.mic-menu-progress > 0.001: Rectangle {
+        x: viewport.width - 274px;
+        y: root.mic-menu-clamped-top * 1px;
+        width: 230px;
+        height: root.mic-menu-progress * 160px;
+        opacity: root.mic-menu-progress * root.anc-adv-progress;
+        clip: true;
+
+        Rectangle {
+            width: 230px;
+            height: 160px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            VerticalLayout {
+                x: 2px; y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                padding: 2px;
+                spacing: 0px;
+
+                for item[i] in root.reference-mics: Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: i == root.selected-reference ? #303033 : mic-row-touch.has-hover ? #1c1c20 : transparent;
+
+                    mic-row-touch := TouchArea {
+                        clicked => {
+                            root.selected-reference = i;
+                            root.mic-menu-open = false;
+                        }
+                    }
+                    Text {
+                        x: 12px; y: 0px;
+                        height: parent.height;
+                        text: item;
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CameraPage inherits Rectangle {
+    in property <bool> active: false;
+    in property <[string]> camera-names: ["Back camera", "Front camera"];
+    in property <[string]> camera-facings: ["back", "front"];
+    in property <bool> has-wide: false;
+    in-out property <int> selected-camera: 0;
+    in-out property <int> open-menu: -1;
+    in-out property <string> vcam-name: "v4l2loopback";
+    in-out property <[string]> vcam-format-options: ["NV12", "YUYV"];
+    in-out property <int> selected-vcam-format: 0;
+    in-out property <bool> has-front-camera: true;
+    in-out property <int> light-mode: 0;
+    in-out property <int> light-strip-width: 78;
+    in-out property <int> light-strip-count: 3;
+    in-out property <int> light-interval-sec: 18;
+    callback camera-changed(int);
+    callback light-mode-changed(int);
+    callback strip-width-changed(int);
+    callback strip-count-changed(int);
+    callback interval-changed(int);
+    callback vcam-format-changed(int);
+
+    property <bool> front-facing: root.camera-facings[root.selected-camera] == "front";
+    property <float> entry: root.active ? 1 : 0;
+    animate entry { duration: 460ms; easing: ease-out; }
+
+    // Merge = opacity crossfade + the camera ring shifts/resizes from back lens to front hole.
+    property <float> face-alpha: root.front-facing ? 1 : 0;
+    animate face-alpha { duration: 340ms; easing: ease-in-out; }
+    property <int> light-divisions: max(1, root.light-strip-count);
+    property <float> screen-h: 312.0;
+    property <float> band-period: root.screen-h / root.light-divisions;
+    property <float> strip-ratio: max(0.05, min(1.0, root.light-strip-width / 100.0));
+    property <float> strip-height-px: root.band-period * root.strip-ratio;
+    property <float> slide-offset: 0;
+    property <float> band-shift: Math.mod(root.slide-offset, root.band-period);
+    property <float> solid-height-px: max(24.0, root.screen-h * root.strip-ratio);
+    // Independent brightness envelopes so OFF/ON/STRIP fade in, out, and
+    // crossfade instead of snapping.
+    property <float> solid-alpha: root.light-mode == 1 ? 1 : 0;
+    property <float> strip-alpha: root.light-mode == 2 ? 1 : 0;
+    property <float> light-brightness: max(root.solid-alpha, root.strip-alpha);
+    animate solid-alpha { duration: 1100ms; easing: ease-in-out; }
+    animate strip-alpha { duration: 1100ms; easing: ease-in-out; }
+    changed front-facing => {
+        if (!root.front-facing) {
+            root.light-mode = 0;
+        }
+    }
+    Timer {
+        interval: 50ms;
+        running: root.active && root.front-facing && root.light-mode == 2;
+        triggered => {
+            root.slide-offset = Math.mod(
+                root.slide-offset + root.band-period / (max(1, root.light-interval-sec) * 20.0),
+                root.band-period);
+        }
+    }
+
+    // Ring-only hold before the leader draw starts (keyframe 1).
+    property <bool> leader-visible: false;
+    property <bool> draw-animated: false;
+    property <bool> pending-reveal: true;
+    changed selected-camera => {
+        root.draw-animated = false;
+        root.leader-visible = false;
+        root.pending-reveal = true;
+    }
+    changed active => {
+        root.draw-animated = false;
+        root.leader-visible = false;
+        root.pending-reveal = true;
+    }
+    Timer {
+        interval: 700ms;
+        running: root.active && root.pending-reveal;
+        triggered => {
+            root.pending-reveal = false;
+            root.draw-animated = true;
+            root.leader-visible = true;
+        }
+    }
+
+    property <float> draw-progress: root.leader-visible ? 1 : 0;
+    animate draw-progress {
+        duration: 620ms;
+        easing: cubic-bezier(0.16, 1, 0.3, 1);
+        enabled: root.draw-animated;
+    }
+    property <float> glow-alpha: root.draw-progress > 0.001 && root.draw-progress < 0.999
+        ? 4 * root.draw-progress * (1 - root.draw-progress) : 0;
+    // The ring itself glows from keyframe 1 and brightens while the lines draw.
+    property <float> ring-glow-alpha: root.active ? max(0.22, root.glow-alpha) : 0;
+    property <float> text-alpha: min(1, max(0, (root.draw-progress - 0.65) / 0.35));
+
+    // ---- Flat 2D outlined phone ----
+    if root.active: Rectangle {
+        x: 350px;
+        y: 48px;
+        width: 211px;
+        height: 330px;
+        transform-scale-y: 0.92 + 0.08 * root.entry;
+        opacity: root.entry;
+
+        Rectangle {
+            x: 0px; y: 0px;
+            width: 211px; height: 330px;
+            border-radius: 28px;
+            background: #050608;
+            border-width: 2px;
+            border-color: #ffffff;
+        }
+
+        // Back face features (fade out on switch)
+        Rectangle {
+            x: 0px; y: 0px;
+            width: 211px; height: 330px;
+            opacity: 1 - root.face-alpha;
+            Rectangle {
+                x: 22px; y: 103px;
+                width: 14px; height: 14px;
+                border-radius: 7px;
+                background: #ffffff;
+            }
+            if root.has-wide: Rectangle {
+                x: 22px; y: 148px;
+                width: 28px; height: 28px;
+                border-radius: 14px;
+                background: #0a0a0c;
+                border-width: 2px;
+                border-color: #ffffff;
+            }
+        }
+
+        // Front face screen (fade in on switch)
+        Rectangle {
+            x: 0px; y: 0px;
+            width: 211px; height: 330px;
+            opacity: root.face-alpha;
+            Rectangle {
+                x: 9px; y: 9px;
+                width: 193px; height: 312px;
+                border-radius: 21px;
+                background: #0a0a0c;
+                border-width: 1px;
+                border-color: #3a3d45;
+            }
+        }
+
+        // Light ON: solid white region anchored to bottom, height from Strip Width %.
+        if root.front-facing && root.solid-alpha > 0.001: Rectangle {
+            x: 9px; y: 9px;
+            width: 193px; height: 312px;
+            border-radius: 21px;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                y: (root.screen-h - root.solid-height-px) * 1px;
+                width: parent.width;
+                height: root.solid-height-px * 1px;
+                border-top-left-radius: 21px;
+                border-top-right-radius: 21px;
+                background: rgba(255, 255, 255, root.solid-alpha);
+            }
+        }
+
+        // Light STRIP: continuous full-width bands sliding in a matrix,
+        // clipped by the rounded screen well.
+        if root.front-facing && root.strip-alpha > 0.001: Rectangle {
+            x: 9px; y: 9px;
+            width: 193px; height: 312px;
+            border-radius: 21px;
+            clip: true;
+            // Repeat one extra period above/below so bands enter at the top
+            // as they exit the bottom — continuous clipped light, no vanish.
+            for i in 7: Rectangle {
+                x: 0px;
+                width: parent.width;
+                height: root.strip-height-px * 1px;
+                y: (root.band-shift + i * root.band-period - root.band-period) * 1px;
+                background: rgba(255, 255, 255, root.strip-alpha);
+            }
+        }
+
+        // Animated camera: shifts + resizes between back lens and front punch-hole.
+        Rectangle {
+            x: 22px + 74px * root.face-alpha;
+            y: 48px - 20px * root.face-alpha;
+            width: 37px - 23px * root.face-alpha;
+            height: 37px - 23px * root.face-alpha;
+            border-radius: (37px - 23px * root.face-alpha) / 2;
+            background: #0a0a0c;
+            border-width: 6px;
+            border-color: rgba(255, 255, 255, 0.28);
+            opacity: root.ring-glow-alpha;
+        }
+        Rectangle {
+            x: 22px + 74px * root.face-alpha;
+            y: 48px - 20px * root.face-alpha;
+            width: 37px - 23px * root.face-alpha;
+            height: 37px - 23px * root.face-alpha;
+            border-radius: (37px - 23px * root.face-alpha) / 2;
+            background: #0a0a0c;
+            border-width: 2px;
+            border-color: #ffffff;
+            opacity: root.has-front-camera ? 1 : (1 - root.face-alpha);
+        }
+
+    }
+
+    // ---- Leader lines: exact R = 2r radial construction + glow draw ----
+    if root.active && !root.front-facing: Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        opacity: root.draw-progress > 0.001 ? 1 : 0;
+
+        // Back Camera glow underlay
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: rgba(255, 255, 255, 0.32);
+            stroke-width: 6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            opacity: root.glow-alpha;
+            MoveTo { x: 381.25; y: 98.479; }
+            LineTo {
+                x: 381.25 + (372.0 - 381.25) * min(1, root.draw-progress / 0.4);
+                y: 98.479 + (82.458 - 98.479) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 372.0 + (196 - 372.0) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 82.458;
+            }
+        }
+        // Back Camera crisp line
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            MoveTo { x: 381.25; y: 98.479; }
+            LineTo {
+                x: 381.25 + (372.0 - 381.25) * min(1, root.draw-progress / 0.4);
+                y: 98.479 + (82.458 - 98.479) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 372.0 + (196 - 372.0) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 82.458;
+            }
+        }
+        Text {
+            x: 28px; y: 70px;
+            text: "Back Camera";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
+
+        // Flashlight dot C=(379,158), r=7, outer circle R=2r=14, angle 240deg:
+        //   K=(372,145.876), E=(375.5,151.938); E->K has length r, normal to dot.
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: rgba(255, 255, 255, 0.32);
+            stroke-width: 6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            opacity: root.glow-alpha;
+            MoveTo { x: 375.5; y: 151.938; }
+            LineTo {
+                x: 375.5 + (372 - 375.5) * min(1, root.draw-progress / 0.4);
+                y: 151.938 + (145.876 - 151.938) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 372 + (180 - 372) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 145.876;
+            }
+        }
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            MoveTo { x: 375.5; y: 151.938; }
+            LineTo {
+                x: 375.5 + (372 - 375.5) * min(1, root.draw-progress / 0.4);
+                y: 151.938 + (145.876 - 151.938) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 372 + (180 - 372) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 145.876;
+            }
+        }
+        Text {
+            x: 28px; y: 134px;
+            text: "Flashlight";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
+
+        if root.has-wide: Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            MoveTo { x: 386; y: 157; }
+            LineTo { x: 386; y: 157 + (143 - 157) * min(1, root.draw-progress / 0.4); }
+            LineTo { x: 386 + (212 - 386) * max(0, (root.draw-progress - 0.4) / 0.6); y: 143; }
+        }
+        if root.has-wide: Text {
+            x: 28px; y: 130px;
+            text: "Wide Camera";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
+    }
+
+    if root.active && root.front-facing && !root.has-front-camera: Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        opacity: root.light-brightness > 0.001 ? 1 : 0;
+
+        Text {
+            x: 28px; y: 70px;
+            text: "Screen Light";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            MoveTo { x: 359; y: 92; }
+            LineTo { x: 190; y: 92; }
+        }
+    }
+
+    if root.active && root.front-facing && root.has-front-camera: Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        opacity: root.draw-progress > 0.001 ? 1 : 0;
+
+        // Front punch-hole C=(453,83), r=7, outer construction circle R=2r=14,
+        // angle 240deg: K=(446,70.876), E=(449.5,76.938).
+        // E->K length = r = 7 and is perpendicular to the ring edge.
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: rgba(255, 255, 255, 0.32);
+            stroke-width: 6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            opacity: root.glow-alpha;
+            MoveTo { x: 449.5; y: 76.938; }
+            LineTo {
+                x: 449.5 + (446 - 449.5) * min(1, root.draw-progress / 0.4);
+                y: 76.938 + (70.876 - 76.938) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 446 + (214 - 446) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 70.876;
+            }
+        }
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 703.413; viewbox-height: 467.0795;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            MoveTo { x: 449.5; y: 76.938; }
+            LineTo {
+                x: 449.5 + (446 - 449.5) * min(1, root.draw-progress / 0.4);
+                y: 76.938 + (70.876 - 76.938) * min(1, root.draw-progress / 0.4);
+            }
+            LineTo {
+                x: 446 + (214 - 446) * max(0, (root.draw-progress - 0.4) / 0.6);
+                y: 70.876;
+            }
+        }
+        Text {
+            x: 28px; y: 58px;
+            text: "Front Camera";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+            opacity: root.text-alpha;
+        }
+    }
+
+    // ---- Virtual camera card (bottom-left) ----
+    if root.active: Rectangle {
+        x: 28px;
+        y: parent.height - self.height - 28px;
+        width: 300px;
+        height: 92px;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: #ffffff;
+        background: #050608;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                height: 24px;
+                spacing: 8px;
+                Text {
+                    text: "Virtual:";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 19px;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.vcam-name;
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 19px;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            HorizontalLayout {
+                height: 36px;
+                spacing: 8px;
+                Text {
+                    text: "Format";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 19px;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                MenuDropdown {
+                    width: 116px; height: 36px;
+                    text-x: 10px;
+                    text-size: 17px;
+                    menu-id: 5;
+                    open-menu <=> root.open-menu;
+                    model: root.vcam-format-options;
+                    current-index <=> root.selected-vcam-format;
+                    changed(index) => { root.vcam-format-changed(index); }
+                }
+            }
+        }
+    }
+
+    // ---- Screen flashlight (front side) ----
+    if root.active && root.front-facing: Rectangle {
+        x: 28px;
+        y: 146px;
+        width: 290px;
+        height: root.light-mode == 0 ? 36px : (root.light-mode == 1 ? 98px : 174px);
+
+        Text {
+            x: 0px; y: 0px;
+            width: 86px; height: 36px;
+            text: "Light:";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 20px;
+            font-weight: 400;
+            vertical-alignment: center;
+        }
+        LightModeSwitch {
+            x: 96px; y: 0px;
+            width: 192px; height: 36px;
+            mode <=> root.light-mode;
+            changed(m) => { root.light-mode-changed(m); }
+        }
+
+        // Strip Width / solid region height slider
+        if root.light-mode != 0: Text {
+            x: 0px; y: 46px;
+            text: root.light-mode == 1 ? "Light Height" : "Strip Width";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 17px;
+            font-weight: 400;
+        }
+        if root.light-mode != 0: WidthSlider {
+            x: 0px; y: 68px;
+            width: 250px; height: 24px;
+            value <=> root.light-strip-width;
+            minimum: 10;
+            maximum: 90;
+            changed(v) => { root.strip-width-changed(v); }
+        }
+
+        // Strip count stepper
+        if root.light-mode == 2: Text {
+            x: 0px; y: 100px;
+            width: 90px; height: 34px;
+            text: "Strip";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 18px;
+            font-weight: 400;
+            vertical-alignment: center;
+        }
+        if root.light-mode == 2: Stepper {
+            x: 124px; y: 100px;
+            width: 116px; height: 34px;
+            value <=> root.light-strip-count;
+            minimum: 1;
+            maximum: 8;
+            changed(v) => { root.strip-count-changed(v); }
+        }
+
+        // Interval stepper + Sec
+        if root.light-mode == 2: Text {
+            x: 0px; y: 140px;
+            width: 104px; height: 34px;
+            text: "Interval";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 18px;
+            font-weight: 400;
+            vertical-alignment: center;
+        }
+        if root.light-mode == 2: Stepper {
+            x: 124px; y: 140px;
+            width: 116px; height: 34px;
+            value <=> root.light-interval-sec;
+            minimum: 1;
+            maximum: 120;
+            changed(v) => { root.interval-changed(v); }
+        }
+        if root.light-mode == 2: Text {
+            x: 248px; y: 140px;
+            width: 42px; height: 34px;
+            text: "Sec";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 17px;
+            font-weight: 400;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- Compact camera sensor selector (top-right, stacked pills) ----
+    if root.active: Rectangle {
+        x: parent.width - self.width - 22px;
+        y: 24px;
+        width: 112px;
+        height: 30px + root.camera-names.length * 32px;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: #3a3d45;
+        background: #050608cc;
+
+        VerticalLayout {
+            padding-left: 7px;
+            padding-right: 7px;
+            padding-top: 6px;
+            padding-bottom: 7px;
+            spacing: 6px;
+
+            Text {
+                text: "Camera";
+                color: #acadb3;
+                font-family: "Orbitron";
+                font-size: 13px;
+                font-weight: 400;
+                horizontal-alignment: center;
+            }
+            for name[i] in root.camera-names: Rectangle {
+                height: 26px;
+                border-radius: 7px;
+                background: i == root.selected-camera ? #141416 : #0c0d11;
+                border-width: 1px;
+                border-color: i == root.selected-camera ? #ffffff : #3a3d45;
+                TouchArea {
+                    clicked => {
+                        root.selected-camera = i;
+                        root.camera-changed(i);
+                    }
+                }
+                Text {
+                    text: i == 0 ? "Back" : i == 1 ? "Front" : name;
+                    color: i == root.selected-camera ? #ffffff : #acadb3;
+                    font-family: "Orbitron";
+                    font-size: 12px;
+                    font-weight: 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component ConnectModeSwitch inherits Rectangle {
+    in-out property <int> mode: 0;
+    callback changed(int);
+
+    width: 196px;
+    height: 32px;
+    property <float> selected-pos: root.mode;
+    animate selected-pos { duration: 320ms; easing: ease-out-back; }
+    property <length> seg-width: (root.width - 6px) / 3;
+
+    Rectangle {
+        width: parent.width; height: parent.height;
+        border-radius: 16px;
+        border-width: 2px;
+        border-color: #ffffff;
+        background: #050608;
+        clip: true;
+
+        Rectangle {
+            x: 5px + root.selected-pos * root.seg-width;
+            y: 3px;
+            width: root.seg-width - 4px;
+            height: parent.height - 6px;
+            border-radius: 13px;
+            background: #ffffff;
+        }
+        for label[i] in ["AUTO", "WI-FI", "USB"]: Rectangle {
+            x: 3px + i * root.seg-width;
+            y: 0px;
+            width: root.seg-width;
+            height: parent.height;
+            TouchArea {
+                clicked => { root.mode = i; root.changed(i); }
+            }
+            Text {
+                text: label;
+                color: root.mode == i ? #050608 : #ffffff;
+                font-family: "Orbitron";
+                font-size: 10px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component PairedRow inherits Rectangle {
+    in property <string> name;
+    in property <string> transport;
+    callback removed();
+
+    height: 26px;
+    border-radius: 7px;
+    background: #0d0e11;
+
+    Text {
+        x: 10px; y: 0px;
+        height: parent.height;
+        text: root.name;
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: 11px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 0px; y: 0px;
+        width: parent.width - 34px;
+        height: parent.height;
+        text: root.transport;
+        color: #8b93a7;
+        font-family: "Orbitron";
+        font-size: 9px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: parent.width - 24px; y: 3px;
+        width: 20px; height: 20px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: #ff5c5c55;
+        background: remove-paired.has-hover ? #ff4d4d45 : #ff4d4d20;
+        Text {
+            text: "X";
+            color: #ff9b9b;
+            font-family: "Orbitron";
+            font-size: 8px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        remove-paired := TouchArea {
+            clicked => { root.removed(); }
+        }
+    }
+}
+
+export component ConnectPageLegacy inherits Rectangle {
+    in-out property <[string]> phones: ["Pixel 9 Pro · Wi-Fi", "Galaxy S24 · USB", "OnePlus 12 · Wi-Fi"];
+    in-out property <int> selected-phone: 0;
+    in-out property <bool> phone-menu-open: false;
+    in-out property <bool> connected: false;
+    in-out property <bool> connecting: false;
+    in-out property <bool> auto-connect: true;
+    in-out property <bool> auto-scan: true;
+    in-out property <int> link-mode: 0;
+    property <[string]> pairing-codes: ["482 913", "731 204", "905 618"];
+    in-out property <int> code-index: 0;
+    in-out property <[bool]> paired-active: [true, true, true];
+    property <float> phone-menu-progress: root.phone-menu-open ? 1.0 : 0.0;
+    animate phone-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    function phone-detail(idx: int) -> string {
+        return idx == 1 ? "USB · adb tunnel · 48 kHz audio ready" : idx == 2 ? "Wi-Fi · 192.168.1.58:48765" : "Wi-Fi · 192.168.1.42:48765";
+    }
+    function status-label() -> string {
+        return root.connected ? "CONNECTED" : root.connecting ? "CONNECTING" : "OFFLINE";
+    }
+    function status-color() -> color {
+        return root.connected ? #3ddc97 : root.connecting ? #f5b84a : #ff6b6b;
+    }
+
+    Timer {
+        interval: 900ms;
+        running: root.connecting;
+        triggered => {
+            root.connecting = false;
+            root.connected = true;
+            self.running = false;
+        }
+    }
+
+    // Header
+    Text {
+        x: 24px; y: 13px;
+        height: 34px;
+        text: "Connect";
+        color: #ffffff;
+        font-family: "Orbitron";
+        font-size: 22px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: parent.width - self.width - 24px; y: 13px;
+        width: 152px; height: 34px;
+        border-radius: 17px;
+        border-width: 2px;
+        border-color: #ffffff;
+        background: #0a0a0b;
+        Rectangle {
+            x: 16px; y: 12px;
+            width: 8px; height: 8px;
+            border-radius: 4px;
+            background: root.status-color();
+        }
+        Text {
+            x: 32px; y: 0px;
+            height: parent.height;
+            text: root.status-label();
+            color: root.status-color();
+            font-family: "Orbitron";
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    // Phone picker + connect action
+    Rectangle {
+        x: 24px; y: 54px;
+        width: parent.width - 48px; height: 130px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #d5dae2;
+        background: #0a0a0b;
+
+        Text {
+            x: 14px; y: 8px;
+            text: "PHONE";
+            color: #5d6578;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        Rectangle {
+            x: 14px; y: 24px;
+            width: 330px; height: 36px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: phone-picker.has-hover ? #1c1c20 : #141416;
+            Text {
+                x: 12px; y: 0px;
+                height: parent.height;
+                text: root.phones[root.selected-phone];
+                color: #f2f3f9;
+                font-family: "Orbitron";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: parent.width - 36px; y: 0px;
+                width: 36px; height: parent.height;
+                background: #ffffff;
+                border-top-right-radius: 9px;
+                border-bottom-right-radius: 9px;
+            }
+            phone-picker := TouchArea {
+                clicked => { root.phone-menu-open = !root.phone-menu-open; }
+            }
+        }
+        Rectangle {
+            x: parent.width - 14px - self.width; y: 24px;
+            width: 126px; height: 36px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: connect-touch.has-hover
+                ? (root.connected ? #3b1519 : #143b24)
+                : (root.connected ? #2a0f12 : root.connecting ? #2a2610 : #0f2a18);
+
+            Text {
+                text: root.connected ? "Disconnect" : root.connecting ? "Connecting…" : "Connect";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            connect-touch := TouchArea {
+                clicked => {
+                    root.phone-menu-open = false;
+                    if (root.connected) {
+                        root.connected = false;
+                    } else if (root.connecting) {
+                        root.connecting = false;
+                    } else {
+                        root.connecting = true;
+                    }
+                }
+            }
+        }
+        Text {
+            x: 14px; y: 68px;
+            text: root.phone-detail(root.selected-phone);
+            color: #8b93a7;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        // Connection preferences row
+        Text {
+            x: 14px; y: 88px;
+            height: 26px;
+            text: "Auto-connect";
+            color: #c9cfdb;
+            font-family: "Orbitron";
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        MiniToggle {
+            x: 108px; y: 88px;
+            checked <=> root.auto-connect;
+        }
+        Text {
+            x: 174px; y: 88px;
+            height: 26px;
+            text: "Auto-scan";
+            color: #c9cfdb;
+            font-family: "Orbitron";
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        MiniToggle {
+            x: 250px; y: 88px;
+            checked <=> root.auto-scan;
+        }
+        Text {
+            x: 322px; y: 88px;
+            height: 32px;
+            text: "Transport";
+            color: #c9cfdb;
+            font-family: "Orbitron";
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        ConnectModeSwitch {
+            x: 404px; y: 86px;
+            mode <=> root.link-mode;
+        }
+    }
+
+    // Pairing card
+    Rectangle {
+        x: 24px; y: 194px;
+        width: (parent.width - 60px) / 2;
+        height: 132px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #d5dae2;
+        background: #0a0a0b;
+
+        Text {
+            x: 14px; y: 10px;
+            text: "PAIRING";
+            color: #5d6578;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        Text {
+            x: 14px; y: 32px;
+            text: "Pairing code";
+            color: #8b93a7;
+            font-family: "Orbitron";
+            font-size: 10px;
+        }
+        Text {
+            x: 14px; y: 50px;
+            text: root.pairing-codes[root.code-index];
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+        }
+        Text {
+            x: 14px; y: 86px;
+            text: "Refreshes every 5 minutes";
+            color: #8b93a7;
+            font-family: "Orbitron";
+            font-size: 8px;
+        }
+        Rectangle {
+            x: parent.width - 14px - self.width; y: parent.height - 38px;
+            width: 92px; height: 26px;
+            border-radius: 13px;
+            border-width: 1px;
+            border-color: #ffffff;
+            background: refresh-touch.has-hover ? #1c1c20 : #0a0a0b;
+            Text {
+                text: "Refresh";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 9px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            refresh-touch := TouchArea {
+                clicked => { root.code-index = Math.mod(root.code-index + 1, root.pairing-codes.length); }
+            }
+        }
+    }
+
+    // Live link stats card
+    Rectangle {
+        x: 24px + (parent.width - 60px) / 2 + 12px; y: 194px;
+        width: (parent.width - 60px) / 2;
+        height: 132px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #d5dae2;
+        background: #0a0a0b;
+
+        Text {
+            x: 14px; y: 10px;
+            text: "LIVE LINK";
+            color: #5d6578;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        Text { x: 14px; y: 32px; text: "Latency"; color: #8b93a7; font-family: "Orbitron"; font-size: 9px; }
+        Text { x: 14px; y: 46px; text: root.connected ? "24 ms" : "—"; color: root.connected ? #ffffff : #5a5d66; font-family: "Orbitron"; font-size: 13px; }
+        Text { x: parent.width / 2; y: 32px; text: "Frame rate"; color: #8b93a7; font-family: "Orbitron"; font-size: 9px; }
+        Text { x: parent.width / 2; y: 46px; text: root.connected ? "60 fps" : "—"; color: root.connected ? #ffffff : #5a5d66; font-family: "Orbitron"; font-size: 13px; }
+        Text { x: 14px; y: 76px; text: "Bitrate"; color: #8b93a7; font-family: "Orbitron"; font-size: 9px; }
+        Text { x: 14px; y: 90px; text: root.connected ? "18.4 Mbps" : "—"; color: root.connected ? #ffffff : #5a5d66; font-family: "Orbitron"; font-size: 13px; }
+        Text { x: parent.width / 2; y: 76px; text: "Packet loss"; color: #8b93a7; font-family: "Orbitron"; font-size: 9px; }
+        Text { x: parent.width / 2; y: 90px; text: root.connected ? "0.2%" : "—"; color: root.connected ? #ffffff : #5a5d66; font-family: "Orbitron"; font-size: 13px; }
+        Rectangle {
+            x: 14px; y: 118px;
+            width: 7px; height: 7px;
+            border-radius: 4px;
+            background: root.status-color();
+        }
+        Text {
+            x: 27px; y: 111px;
+            height: 20px;
+            text: root.connected ? "Video + audio pipeline active" : root.connecting ? "Negotiating secure session…" : "No active link";
+            color: root.connected ? #3ddc97 : root.connecting ? #f5b84a : #8b93a7;
+            font-family: "Orbitron";
+            font-size: 8px;
+            vertical-alignment: center;
+        }
+    }
+
+    // Paired devices
+    Rectangle {
+        x: 24px; y: 336px;
+        width: parent.width - 48px; height: 108px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #d5dae2;
+        background: #0a0a0b;
+
+        Text {
+            x: 14px; y: 8px;
+            text: "PAIRED DEVICES";
+            color: #5d6578;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        VerticalLayout {
+            x: 14px; y: 22px;
+            width: parent.width - 28px;
+            spacing: 0px;
+
+            Rectangle {
+                width: parent.width;
+                height: root.paired-active[0] ? 28px : 0px;
+                opacity: root.paired-active[0] ? 1.0 : 0.0;
+                clip: true;
+                animate height, opacity { duration: 400ms; easing: ease-in-out; }
+                PairedRow { y: 0px; width: parent.width; name: "Pixel 9 Pro"; transport: "Wi-Fi"; removed() => { root.paired-active[0] = false; } }
+            }
+            Rectangle {
+                width: parent.width;
+                height: root.paired-active[1] ? 28px : 0px;
+                opacity: root.paired-active[1] ? 1.0 : 0.0;
+                clip: true;
+                animate height, opacity { duration: 400ms; easing: ease-in-out; }
+                PairedRow { y: 0px; width: parent.width; name: "Galaxy S24"; transport: "USB"; removed() => { root.paired-active[1] = false; } }
+            }
+            Rectangle {
+                width: parent.width;
+                height: root.paired-active[2] ? 28px : 0px;
+                opacity: root.paired-active[2] ? 1.0 : 0.0;
+                clip: true;
+                animate height, opacity { duration: 400ms; easing: ease-in-out; }
+                PairedRow { y: 0px; width: parent.width; name: "OnePlus 12"; transport: "Wi-Fi"; removed() => { root.paired-active[2] = false; } }
+            }
+        }
+    }
+
+    // Compact settings row inside pairing/stats? Place below? Hidden to fit; preferences integrated in header row.
+    // Dropdown for phone selection (floats above the cards).
+    if root.phone-menu-progress > 0.001: Rectangle {
+        x: 38px; y: 120px;
+        width: 330px;
+        height: root.phone-menu-progress * 128px;
+        opacity: root.phone-menu-progress;
+        clip: true;
+
+        Rectangle {
+            width: 330px; height: 128px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                padding: 4px;
+                spacing: 0px;
+
+                for item[i] in root.phones: Rectangle {
+                    height: 40px;
+                    border-radius: 8px;
+                    background: i == root.selected-phone ? #303033 : phone-row.has-hover ? #1c1c20 : transparent;
+
+                    phone-row := TouchArea {
+                        clicked => {
+                            root.selected-phone = i;
+                            root.phone-menu-open = false;
+                        }
+                    }
+                    Text {
+                        x: 12px; y: 0px;
+                        height: parent.height;
+                        text: item;
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ConnectPhoneRow inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> selected;
+    in property <bool> connected;
+    in property <bool> connecting;
+    callback picked();
+
+    height: 48px;
+    background: row-touch.has-hover ? #12141a : root.selected ? #0f1116 : transparent;
+
+    // Phone glyph
+    Rectangle {
+        x: 16px; y: 14px;
+        width: 13px; height: 20px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: #c9cfdb;
+        background: transparent;
+        Rectangle {
+            x: 4px; y: 15px;
+            width: 3px; height: 1px;
+            border-radius: 0.5px;
+            background: #c9cfdb;
+        }
+    }
+    Text {
+        x: 46px; y: 7px;
+        text: root.name;
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: 12px;
+    }
+    Text {
+        x: 46px; y: 24px;
+        text: root.detail;
+        color: #8b93a7;
+        font-family: "Orbitron";
+        font-size: 8px;
+    }
+    Text {
+        x: 0px; y: 0px;
+        width: parent.width - 18px;
+        height: parent.height;
+        text: root.connected && root.selected ? "Connected" : root.connecting && root.selected ? "Connecting…" : "Connect";
+        color: root.connected && root.selected ? #3ddc97 : root.connecting && root.selected ? #f5b84a : #c9cfdb;
+        font-family: "Orbitron";
+        font-size: 11px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 16px; y: parent.height - 1px;
+        width: parent.width - 32px;
+        height: 1px;
+        background: #1c1f27;
+    }
+    row-touch := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+export component ConnectPageLegacy2 inherits Rectangle {
+    property <[string]> phones: ["Pixel 9 Pro", "Galaxy S24", "OnePlus 12"];
+    in-out property <int> selected-phone: 0;
+    in-out property <bool> connected: true;
+    in-out property <bool> connecting: false;
+    in-out property <bool> auto-connect: true;
+    in-out property <bool> auto-scan: true;
+    property <[string]> pairing-codes: ["482 913", "731 204", "905 618"];
+    in-out property <int> code-index: 0;
+
+    Timer {
+        interval: 900ms;
+        running: root.connecting;
+        triggered => {
+            root.connecting = false;
+            root.connected = true;
+            self.running = false;
+        }
+    }
+
+    function pick_phone(i: int) {
+        if (root.selected-phone == i && root.connected) {
+            root.connected = false;
+        } else {
+            root.selected-phone = i;
+            root.connected = false;
+            root.connecting = true;
+        }
+    }
+
+    Rectangle {
+        x: 28px; y: 26px;
+        width: parent.width - 56px;
+        height: parent.height - 52px;
+
+        // Header
+        Text {
+            x: 0px; y: 0px;
+            text: root.connected ? "Phone link · Connected" : root.connecting ? "Phone link · Connecting…" : "Phone link";
+            color: #8b93a7;
+            font-family: "Orbitron";
+            font-size: 9px;
+        }
+        Text {
+            x: 0px; y: 12px;
+            height: 34px;
+            text: "Connect";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: parent.width - self.width; y: 4px;
+            width: 122px; height: 34px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #3a3d45;
+            background: add-phone-touch.has-hover ? #1c1f27 : #14161c;
+
+            Text {
+                text: "Add phone";
+                color: #f2f3f9;
+                font-family: "Orbitron";
+                font-size: 10px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            add-phone-touch := TouchArea {
+                clicked => { root.code-index = Math.mod(root.code-index + 1, root.pairing-codes.length); }
+            }
+        }
+
+        // Settings rows
+        Rectangle {
+            x: 0px; y: 68px;
+            width: parent.width; height: 96px;
+            border-radius: 10px;
+            background: #101116;
+
+            Text {
+                x: 16px; y: 0px;
+                height: 48px;
+                text: "Auto-connect";
+                color: #f2f3f9;
+                font-family: "Orbitron";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            MiniToggle {
+                x: parent.width - 16px - self.width; y: 11px;
+                checked <=> root.auto-connect;
+            }
+            Rectangle {
+                x: 16px; y: 48px;
+                width: parent.width - 32px; height: 1px;
+                background: #20232c;
+            }
+            Text {
+                x: 16px; y: 48px;
+                height: 48px;
+                text: "Auto-scan for phones";
+                color: #f2f3f9;
+                font-family: "Orbitron";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            MiniToggle {
+                x: parent.width - 16px - self.width; y: 59px;
+                checked <=> root.auto-scan;
+            }
+        }
+
+        // Known / available phones
+        Text {
+            x: 0px; y: 178px;
+            text: "Available phones";
+            color: #f2f3f9;
+            font-family: "Orbitron";
+            font-size: 11px;
+        }
+        Rectangle {
+            x: 0px; y: 200px;
+            width: parent.width; height: 144px;
+            border-radius: 10px;
+            background: #0b0c10;
+            clip: true;
+
+            ConnectPhoneRow {
+                x: 0px; y: 0px; width: parent.width;
+                name: "Pixel 9 Pro";
+                detail: "Wi-Fi · 192.168.1.42:48765";
+                selected: root.selected-phone == 0;
+                connected: root.connected;
+                connecting: root.connecting;
+                picked() => { root.pick_phone(0); }
+            }
+            ConnectPhoneRow {
+                x: 0px; y: 48px; width: parent.width;
+                name: "Galaxy S24";
+                detail: "USB · adb tunnel · 48 kHz audio ready";
+                selected: root.selected-phone == 1;
+                connected: root.connected;
+                connecting: root.connecting;
+                picked() => { root.pick_phone(1); }
+            }
+            ConnectPhoneRow {
+                x: 0px; y: 96px; width: parent.width;
+                name: "OnePlus 12";
+                detail: "Wi-Fi · 192.168.1.58:48765";
+                selected: root.selected-phone == 2;
+                connected: root.connected;
+                connecting: root.connecting;
+                picked() => { root.pick_phone(2); }
+            }
+        }
+
+        // Pairing footer
+        Rectangle {
+            x: 0px; y: parent.height - 48px;
+            width: parent.width; height: 48px;
+            border-radius: 10px;
+            background: #101116;
+
+            Text {
+                x: 16px; y: 0px;
+                height: 48px;
+                text: "Pairing code";
+                color: #8b93a7;
+                font-family: "Orbitron";
+                font-size: 9px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 116px; y: 0px;
+                height: 48px;
+                text: root.pairing-codes[root.code-index];
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 16px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 232px; y: 0px;
+                height: 48px;
+                text: "Refreshes every 5 min";
+                color: #5d6578;
+                font-family: "Orbitron";
+                font-size: 8px;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: parent.width - 16px - self.width; y: 9px;
+                width: 84px; height: 30px;
+                border-radius: 15px;
+                border-width: 1px;
+                border-color: #ffffff;
+                background: refresh-touch.has-hover ? #1c1c20 : #0a0a0b;
+                Text {
+                    text: "Refresh";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                refresh-touch := TouchArea {
+                    clicked => { root.code-index = Math.mod(root.code-index + 1, root.pairing-codes.length); }
+                }
+            }
+        }
+    }
+}
+
+component TransportIcon inherits Rectangle {
+    in property <string> kind: "wifi";
+
+    width: 24px; height: 24px;
+
+    if root.kind == "usb": Path {
+        x: 0px; y: 0px;
+        width: 24px; height: 24px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 21 L12 4 M9.5 6.5 L12 4 L14.5 6.5 M12 17 C9 17 7 15 7 12 L7 10 M12 14 C15 14 17 12 17 9 L17 8";
+        fill: transparent;
+        stroke: #c9cfdb;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    if root.kind == "usb": Rectangle {
+        x: 5px; y: 7px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        border-width: 1.6px;
+        border-color: #c9cfdb;
+        background: transparent;
+    }
+    if root.kind == "usb": Rectangle {
+        x: 15px; y: 4px;
+        width: 4px; height: 4px;
+        border-width: 1.6px;
+        border-color: #c9cfdb;
+        background: transparent;
+    }
+    if root.kind == "usb": Rectangle {
+        x: 10px; y: 19px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        background: #c9cfdb;
+    }
+    if root.kind != "usb": Path {
+        x: 0px; y: 0px;
+        width: 24px; height: 24px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M1.5 8 C4.5 5 8 3.5 12 3.5 C16 3.5 19.5 5 22.5 8 M5 12 C7.3 9.8 9.6 8.8 12 8.8 C14.4 8.8 16.7 9.8 19 12 M9 16 C10 15.1 11 14.6 12 14.6 C13 14.6 14 15.1 15 16";
+        fill: transparent;
+        stroke: #c9cfdb;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    if root.kind != "usb": Rectangle {
+        x: 10px; y: 18px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        background: #c9cfdb;
+    }
+}
+
+component ConnectSectionHeader inherits Rectangle {
+    in property <string> label;
+    in property <bool> expanded: true;
+    callback toggled();
+
+    height: 26px;
+    background: section-touch.has-hover ? #0e1015 : transparent;
+
+    Text {
+        x: 0px; y: 0px;
+        height: parent.height;
+        text: root.label;
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: 11px;
+        vertical-alignment: center;
+    }
+    Path {
+        x: parent.width - 18px; y: 7px;
+        width: 12px; height: 12px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        commands: "M2 4 L6 8 L10 4";
+        fill: transparent;
+        stroke: #c9cfdb;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        transform-origin: { x: 6px, y: 6px };
+        transform-rotation: root.expanded ? 0deg : -90deg;
+        animate transform-rotation { duration: 220ms; easing: ease-out-back; }
+    }
+    section-touch := TouchArea {
+        clicked => { root.toggled(); }
+    }
+}
+
+component ConnectionEntry inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> sensor;
+    in property <string> transport: "wifi";
+    in property <bool> selected;
+    in property <bool> connected;
+    in property <bool> connecting;
+    in property <bool> needs-code: false;
+    callback pair();
+    callback forget();
+    callback menu();
+    in property <bool> menu-open: false;
+    property <bool> code-open: false;
+    property <string> code: "";
+    property <string> last-code: "";
+    property <bool> active-connected: root.connected && root.selected;
+    property <float> code-progress: root.code-open && !root.active-connected && root.needs-code ? 1.0 : 0.0;
+    animate code-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    height: 48px + root.code-progress * 58px;
+    background: root.active-connected ? #0f1116 : row-touch.has-hover ? #12141a : transparent;
+    clip: true;
+
+    TransportIcon {
+        x: 14px; y: 12px;
+        kind: root.transport;
+    }
+    Text {
+        x: 48px; y: 7px;
+        text: root.name;
+        color: #f2f3f9;
+        font-family: "Orbitron";
+        font-size: 12px;
+    }
+    Text {
+        x: 48px; y: 24px;
+        text: root.detail;
+        color: #8b93a7;
+        font-family: "Orbitron";
+        font-size: 8px;
+    }
+
+    // Connected: status + three-dot menu
+    if root.active-connected: Text {
+        x: 0px; y: 0px;
+        width: parent.width - 52px;
+        height: 48px;
+        text: "Connected";
+        color: #3ddc97;
+        font-family: "Orbitron";
+        font-size: 11px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    if root.active-connected: Rectangle {
+        x: parent.width - 34px; y: 12px;
+        width: 24px; height: 24px;
+        border-radius: 6px;
+        background: dots-touch.has-hover || root.menu-open ? #1c1f27 : transparent;
+
+        Rectangle { x: 10px; y: 4px; width: 4px; height: 4px; border-radius: 2px; background: #c9cfdb; }
+        Rectangle { x: 10px; y: 10px; width: 4px; height: 4px; border-radius: 2px; background: #c9cfdb; }
+        Rectangle { x: 10px; y: 16px; width: 4px; height: 4px; border-radius: 2px; background: #c9cfdb; }
+        dots-touch := TouchArea {
+            clicked => { root.menu(); }
+        }
+    }
+
+    // Disconnected: Connect / Connecting status
+    if !root.active-connected: Text {
+        x: 0px; y: 0px;
+        width: parent.width - 16px;
+        height: 48px;
+        text: root.connecting && root.selected ? "Connecting…" : "Connect";
+        color: root.connecting && root.selected ? #f5b84a : #c9cfdb;
+        font-family: "Orbitron";
+        font-size: 11px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        x: 14px; y: 47px;
+        width: parent.width - 28px;
+        height: 1px;
+        background: #1c1f27;
+    }
+
+    // 6-digit pairing code input for disconnected connections.
+    Rectangle {
+        x: 0px; y: 48px;
+        width: parent.width;
+        height: root.code-progress * 58px;
+        opacity: root.code-progress;
+        clip: true;
+        background: #0c0d12;
+
+        Text {
+            x: 48px; y: 7px;
+            text: "Enter the 6-digit code shown on your phone";
+            color: #8b93a7;
+            font-family: "Orbitron";
+            font-size: 8px;
+        }
+        Rectangle {
+            x: 48px; y: 22px;
+            width: 154px; height: 28px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff;
+            background: #050608;
+
+            if root.code == "": Text {
+                x: 9px; y: 2px;
+                width: 136px; height: 24px;
+                text: "000 000";
+                color: #5a5d66;
+                font-family: "Orbitron";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            TextInput {
+                x: 9px; y: 2px;
+                width: 136px; height: 24px;
+                text <=> root.code;
+                input-type: InputType.number;
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 12px;
+                vertical-alignment: center;
+                edited => {
+                    if (root.code.character-count > 6) {
+                        root.code = root.last-code;
+                    } else {
+                        root.last-code = root.code;
+                    }
+                }
+            }
+        }
+        Rectangle {
+            x: 212px; y: 22px;
+            width: 72px; height: 28px;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #ffffff;
+            background: pair-touch.has-hover ? #1c1c20 : #141416;
+
+            Text {
+                text: "Pair";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 9px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            pair-touch := TouchArea {
+                clicked => {
+                    root.code-open = false;
+                    root.pair();
+                }
+            }
+        }
+    }
+
+    row-touch := TouchArea {
+        x: 0px; y: 0px;
+        width: root.active-connected ? parent.width - 46px : parent.width;
+        height: 48px;
+        clicked => {
+            if (!root.active-connected) {
+                if (root.needs-code) {
+                    root.code-open = !root.code-open;
+                } else {
+                    root.code-open = false;
+                    root.pair();
+                }
+            }
+        }
+    }
+}
+
+component ConnectPage inherits Rectangle {
+    property <[string]> phone-names: ["Galaxy S24", "Pixel 9 Pro", "OnePlus 12"];
+    property <[string]> phone-details: ["Wi-Fi · 192.168.1.44:48765", "Wi-Fi · 192.168.1.42:48765 · saved key", "USB · adb tunnel · saved key"];
+    property <[string]> phone-transports: ["wifi", "wifi", "usb"];
+    property <[string]> phone-sensors: ["Samsung ISOCELL GN3 · 50 MP", "Google Tensor G3 · 50 MP", "Sony IMX890 · 50 MP"];
+    in-out property <int> selected-phone: 0;
+    in-out property <bool> connected: true;
+    in-out property <bool> connecting: false;
+    in-out property <bool> auto-connect: true;
+    in-out property <bool> auto-scan: true;
+    in-out property <bool> connected-expanded: true;
+    in-out property <bool> known-expanded: true;
+    in-out property <[bool]> forgotten: [false, false, false];
+
+    in-out property <bool> connected-menu-open: false;
+    property <float> connected-menu-progress: root.connected-menu-open ? 1.0 : 0.0;
+    animate connected-menu-progress { duration: 260ms; easing: ease-out; }
+    property <float> connected-menu-scale-x: root.connected-menu-open ? 1.0 : 0.0;
+    animate connected-menu-scale-x { duration: 300ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> connected-menu-scale-y: root.connected-menu-open ? 1.0 : 0.0;
+    animate connected-menu-scale-y { duration: 240ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> connect-viewport-bottom: 13.0 + connect-viewport.height / 1px;
+    property <float> connected-menu-top: 280.0 - root.scroll-pos;
+    property <bool> connected-menu-from-bottom: root.connected-menu-top + 150.0 > root.connect-viewport-bottom;
+    property <float> connected-menu-y: min(root.connect-viewport-bottom - 150.0, max(13.0, root.connected-menu-top));
+
+    // Same friction/spring scroll system as the Audio section.
+    in-out property <float> scroll-pos: 0.0;
+    property <length> max-scroll: max(0px, connect-content.preferred-height - connect-viewport.height);
+    property <float> scroll-force: 0.0;
+    property <float> max-overscroll: 32.0;
+    property <bool> scroll-active: false;
+
+    function scroll_by(dy: length) {
+        let d = -(dy / 1px);
+        let base = d * root.scroll-force < 0.0 ? 0.0 : root.scroll-force;
+        let boost = 0.16 + min(0.42, abs(base) * 0.011);
+        root.scroll-force = min(75.0, max(-75.0, base + d * boost));
+        root.scroll-active = true;
+        scroll-tick.running = true;
+    }
+
+    scroll-tick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            let maxs = root.max-scroll / 1px;
+            let pos0 = root.scroll-pos;
+            let v0 = root.scroll-force;
+            let v1 = pos0 < 0.0
+                ? v0 - 0.08 * pos0 - 0.60 * v0
+                : pos0 > maxs
+                ? v0 - 0.08 * (pos0 - maxs) - 0.60 * v0
+                : v0 * 0.95;
+            let raw-pos = pos0 + v1;
+            let pos1 = min(maxs + root.max-overscroll, max(-root.max-overscroll, raw-pos));
+            let v2 = ((pos1 <= -root.max-overscroll && v1 < 0.0) || (pos1 >= maxs + root.max-overscroll && v1 > 0.0))
+                ? 0.0 : v1;
+            root.scroll-pos = pos1;
+            root.scroll-force = v2;
+            if (abs(v2) < 0.06 && pos1 >= -0.08 && pos1 <= maxs + 0.08) {
+                root.scroll-pos = min(maxs, max(0.0, pos1));
+                root.scroll-force = 0.0;
+                root.scroll-active = false;
+                self.running = false;
+            }
+        }
+    }
+
+    Timer {
+        interval: 900ms;
+        running: root.connecting;
+        triggered => {
+            root.connecting = false;
+            root.connected = true;
+            self.running = false;
+        }
+    }
+
+    function pair_phone(i: int) {
+        root.selected-phone = i;
+        root.connected = false;
+        root.connecting = true;
+        root.known-expanded = true;
+        root.connected-menu-open = false;
+    }
+
+    function forget_phone(i: int) {
+        root.forgotten[i] = true;
+        root.connected-menu-open = false;
+        if (root.selected-phone == i) {
+            root.connected = false;
+            root.connecting = false;
+        }
+    }
+
+    Rectangle {
+        x: 4px; y: 13px;
+        width: parent.width - 8px;
+        height: parent.height - 30px;
+        clip: true;
+
+        connect-viewport := TouchArea {
+            x: 0px; y: 0px;
+            width: parent.width;
+            height: parent.height;
+            scroll-event(event) => {
+                if (event.delta-y != 0) {
+                    root.scroll_by(event.delta-y);
+                    return accept;
+                }
+                reject
+            }
+
+            connect-content := VerticalLayout {
+                x: 24px;
+                y: -root.scroll-pos * 1px;
+                width: parent.width - 48px;
+                padding-top: 17px;
+                padding-bottom: 15px;
+                spacing: 10px;
+                alignment: start;
+
+                // Header
+                Rectangle {
+                    width: parent.width; height: 50px;
+
+                    Text {
+                        x: 0px; y: 0px;
+                        text: root.connected ? "Phone link · Connected" : root.connecting ? "Phone link · Connecting…" : "Phone link";
+                        color: #8b93a7;
+                        font-family: "Orbitron";
+                        font-size: 9px;
+                    }
+                    Text {
+                        x: 0px; y: 12px;
+                        height: 34px;
+                        text: "Connect";
+                        color: #ffffff;
+                        font-family: "Orbitron";
+                        font-size: 22px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: parent.width - self.width; y: 4px;
+                        width: 104px; height: 34px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #3a3d45;
+                        background: scan-touch.has-hover ? #1c1f27 : #14161c;
+
+                        Text {
+                            text: "Scan";
+                            color: #f2f3f9;
+                            font-family: "Orbitron";
+                            font-size: 10px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        scan-touch := TouchArea {
+                            clicked => { root.auto-scan = true; }
+                        }
+                    }
+                }
+
+                // Settings rows
+                Rectangle {
+                    width: parent.width; height: 96px;
+                    border-radius: 10px;
+                    background: #101116;
+
+                    Text {
+                        x: 16px; y: 0px;
+                        height: 48px;
+                        text: "Auto-connect";
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    MiniToggle {
+                        x: parent.width - 16px - self.width; y: 11px;
+                        checked <=> root.auto-connect;
+                    }
+                    Rectangle {
+                        x: 16px; y: 48px;
+                        width: parent.width - 32px; height: 1px;
+                        background: #20232c;
+                    }
+                    Text {
+                        x: 16px; y: 48px;
+                        height: 48px;
+                        text: "Auto-scan for phones";
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    MiniToggle {
+                        x: parent.width - 16px - self.width; y: 59px;
+                        checked <=> root.auto-scan;
+                    }
+                }
+
+                // Connected + Known Connection sections
+                sections := VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    alignment: start;
+
+                ConnectSectionHeader {
+                    width: parent.width;
+                    label: "Connected";
+                    expanded: root.connected-expanded;
+                    toggled() => {
+                        root.connected-expanded = !root.connected-expanded;
+                        if (!root.connected-expanded) { root.connected-menu-open = false; }
+                    }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.connected-expanded ? connected-list.preferred-height : 0px;
+                    opacity: root.connected-expanded ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 320ms; easing: ease-in-out; }
+
+                    connected-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 0px;
+                        alignment: start;
+
+                        if root.connected && !root.forgotten[root.selected-phone]: ConnectionEntry {
+                            width: parent.width;
+                            name: root.phone-names[root.selected-phone];
+                            detail: root.phone-details[root.selected-phone];
+                            transport: root.phone-transports[root.selected-phone];
+                            sensor: root.phone-sensors[root.selected-phone];
+                            selected: true;
+                            connected: true;
+                            connecting: false;
+                            menu-open: root.connected-menu-open;
+                            pair() => { root.connected = true; }
+                            forget() => { root.forget_phone(root.selected-phone); }
+                            menu() => { root.connected-menu-open = !root.connected-menu-open; }
+                        }
+                    }
+                }
+
+                ConnectSectionHeader {
+                    width: parent.width;
+                    label: "Known Connection";
+                    expanded: root.known-expanded;
+                    toggled() => { root.known-expanded = !root.known-expanded; }
+                }
+                Rectangle {
+                    width: parent.width;
+                    height: root.known-expanded ? known-list.preferred-height : 0px;
+                    opacity: root.known-expanded ? 1.0 : 0.0;
+                    clip: true;
+                    animate height, opacity { duration: 320ms; easing: ease-in-out; }
+
+                    known-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 0px;
+                        alignment: start;
+
+                        if !root.forgotten[0] && !(root.connected && root.selected-phone == 0): ConnectionEntry {
+                            width: parent.width;
+                            name: root.phone-names[0];
+                            detail: root.phone-details[0];
+                            transport: root.phone-transports[0];
+                            sensor: root.phone-sensors[0];
+                            selected: root.selected-phone == 0;
+                            connected: root.connected;
+                            connecting: root.connecting;
+                            pair() => { root.pair_phone(0); }
+                            forget() => { root.forget_phone(0); }
+                        }
+                        if !root.forgotten[1] && !(root.connected && root.selected-phone == 1): ConnectionEntry {
+                            width: parent.width;
+                            name: root.phone-names[1];
+                            detail: root.phone-details[1];
+                            transport: root.phone-transports[1];
+                            sensor: root.phone-sensors[1];
+                            selected: root.selected-phone == 1;
+                            connected: root.connected;
+                            connecting: root.connecting;
+                            pair() => { root.pair_phone(1); }
+                            forget() => { root.forget_phone(1); }
+                        }
+                        if !root.forgotten[2] && !(root.connected && root.selected-phone == 2): ConnectionEntry {
+                            width: parent.width;
+                            name: root.phone-names[2];
+                            detail: root.phone-details[2];
+                            transport: root.phone-transports[2];
+                            sensor: root.phone-sensors[2];
+                            selected: root.selected-phone == 2;
+                            connected: root.connected;
+                            connecting: root.connecting;
+                            pair() => { root.pair_phone(2); }
+                            forget() => { root.forget_phone(2); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 16px; }
+        }
+    }
+    }
+
+    if root.connected-menu-open: TouchArea {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        clicked => { root.connected-menu-open = false; }
+    }
+    if root.connected-menu-scale-x > 0.001 || root.connected-menu-scale-y > 0.001: Rectangle {
+        x: connect-viewport.width - 350px;
+        y: root.connected-menu-y * 1px;
+        width: 330px;
+        height: 150px;
+        opacity: root.connected-menu-progress;
+        transform-origin: { x: 330px, y: root.connected-menu-from-bottom ? 150px : 0px };
+        transform-scale-x: root.connected-menu-scale-x * 100%;
+        transform-scale-y: root.connected-menu-scale-y * 100%;
+
+        Rectangle {
+            width: 330px; height: 150px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            TouchArea {
+                width: parent.width; height: parent.height;
+            }
+
+            Text { x: 14px; y: 10px; text: "Mobile model"; color: #8b93a7; font-family: "Orbitron"; font-size: 8px; }
+            Text { x: 118px; y: 8px; text: root.phone-names[root.selected-phone]; color: #f2f3f9; font-family: "Orbitron"; font-size: 10px; }
+            Text { x: 14px; y: 32px; text: "Camera sensor"; color: #8b93a7; font-family: "Orbitron"; font-size: 8px; }
+            Text { x: 118px; y: 30px; text: root.phone-sensors[root.selected-phone]; color: #f2f3f9; font-family: "Orbitron"; font-size: 10px; }
+            Text { x: 14px; y: 54px; text: "Connection"; color: #8b93a7; font-family: "Orbitron"; font-size: 8px; }
+            Text { x: 118px; y: 52px; text: root.phone-details[root.selected-phone]; color: #f2f3f9; font-family: "Orbitron"; font-size: 10px; }
+
+            if root.connected: Text { x: 14px; y: 76px; text: "Latency"; color: #8b93a7; font-family: "Orbitron"; font-size: 8px; }
+            if root.connected: Text { x: 118px; y: 74px; text: "24 ms"; color: #f2f3f9; font-family: "Orbitron"; font-size: 10px; }
+            if root.connected: Text { x: 196px; y: 76px; text: "Speed"; color: #8b93a7; font-family: "Orbitron"; font-size: 8px; }
+            if root.connected: Text { x: 246px; y: 74px; text: "18.4 Mbps"; color: #f2f3f9; font-family: "Orbitron"; font-size: 10px; }
+
+            Rectangle {
+                x: 14px; y: 100px;
+                width: parent.width - 28px; height: 1px;
+                background: #1f232c;
+            }
+            // Disconnect fills the left side; Forget is a square icon button on the right.
+            Rectangle {
+                x: 14px; y: 110px;
+                width: parent.width - 14px - 14px - 30px - 8px;
+                height: 30px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #ffffff;
+                background: disconnect-menu-touch.has-hover ? #1c1f27 : #141416;
+
+                Text {
+                    text: "Disconnect";
+                    color: #ffffff;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                disconnect-menu-touch := TouchArea {
+                    clicked => {
+                        root.connected-menu-open = false;
+                        root.connected = false;
+                        root.connecting = false;
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - 14px - 30px; y: 110px;
+                width: 30px; height: 30px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #ff5c5c66;
+                background: forget-menu-touch.has-hover ? #ff4d4d45 : #ff4d4d22;
+
+                Path {
+                    x: 6px; y: 6px;
+                    width: 18px; height: 18px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M4 6 L20 6 M9 6 L9 4 C9 3.2 9.7 2.5 10.5 2.5 L13.5 2.5 C14.3 2.5 15 3.2 15 4 L15 6 M6 6 L7 20 C7.1 21 8 21.5 9 21.5 L15 21.5 C16 21.5 16.9 21 17 20 L18 6 M10 10 L10 17 M14 10 L14 17";
+                    fill: transparent;
+                    stroke: #ff9b9b;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                forget-menu-touch := TouchArea {
+                    clicked => {
+                        root.connected-menu-open = false;
+                        root.forget_phone(root.selected-phone);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsWindow inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    in-out property <[string]> height-options: ["1080p", "960p", "900p", "720p", "600p", "576p", "540p", "480p", "288p", "240p", "144p"];
+    in-out property <int> selected-height: 0;
+    in-out property <[string]> width-options: ["1920p", "1440p"];
+    in-out property <int> selected-width: 0;
+    in-out property <[string]> fps-options: ["15 FPS", "24 FPS", "30 FPS", "60 FPS"];
+    in-out property <int> selected-fps: 3;
+    in-out property <[string]> quality-options: ["Ultrafast", "Superfast", "Fast", "Medium", "Slow", "Graphic"];
+    in-out property <int> selected-quality: 2;
+    in-out property <int> active-tab: 3;
+    in-out property <int> open-menu: -1;
+    in-out property <string> version: "0.1.1";
+    in-out property <[string]> camera-names: ["Back camera", "Front camera"];
+    in-out property <[string]> camera-facings: ["back", "front"];
+    in-out property <int> selected-camera: 0;
+    in-out property <bool> has-wide: false;
+    in-out property <string> vcam-name: "v4l2loopback";
+    in-out property <[string]> vcam-format-options: ["NV12", "YUYV"];
+    in-out property <int> selected-vcam-format: 0;
+    in-out property <bool> has-front-camera: true;
+    in-out property <int> light-mode: 0;
+    in-out property <int> light-strip-width: 78;
+    in-out property <int> light-strip-count: 3;
+    in-out property <int> light-interval-sec: 18;
+
+    // Animated numeric coordinate of the active tab's top edge, in the
+    // outer window's coordinate space. Path command elements bind directly
+    // to it, so the single connected outline morphs smoothly.
+    out property <float> tab-y: root.active-tab == 0 ? 68.324
+                             : root.active-tab == 1 ? 124.806
+                             : root.active-tab == 2 ? 181.287
+                             : 237.768;
+    animate tab-y { duration: 220ms; easing: ease-out; }
+
+    callback closed();
+    callback height-changed(int);
+    callback width-changed(int);
+    callback fps-changed(int);
+    callback quality-changed(int);
+    callback camera-changed(int);
+    callback vcam-format-changed(int);
+    callback light-mode-changed(int);
+    callback strip-width-changed(int);
+    callback strip-count-changed(int);
+    callback interval-changed(int);
+
+    function parsed_px(label: string, fallback: int) -> int {
+        return label == "1920p" ? 1920 : label == "1600p" ? 1600 : label == "1440p" ? 1440
+             : label == "1280p" ? 1280 : label == "1080p" ? 1080 : label == "960p" ? 960
+             : label == "900p" ? 900 : label == "800p" ? 800 : label == "720p" ? 720
+             : label == "640p" ? 640 : label == "600p" ? 600 : label == "576p" ? 576
+             : label == "540p" ? 540 : label == "480p" ? 480 : label == "352p" ? 352
+             : label == "320p" ? 320 : label == "288p" ? 288 : label == "240p" ? 240
+             : label == "176p" ? 176 : label == "144p" ? 144 : fallback;
+    }
+
+    function widths_for_height(h: int) -> [string] {
+        return h == 1080 ? ["1920p", "1440p"]
+             : h == 960 ? ["1280p"]
+             : h == 900 ? ["1600p"]
+             : h == 720 ? ["1600p", "1280p"]
+             : h == 600 ? ["800p"]
+             : h == 576 ? ["1280p"]
+             : h == 540 ? ["960p"]
+             : h == 480 ? ["800p", "720p", "640p"]
+             : h == 288 ? ["352p"]
+             : h == 240 ? ["320p"]
+             : h == 144 ? ["176p"]
+             : [];
+    }
+
+    function fps_for_size(w: int, h: int) -> [string] {
+        return (w == 1280 && h == 720) || (w == 720 && h == 480) || (w == 640 && h == 480)
+            ? ["15 FPS", "24 FPS", "30 FPS", "60 FPS", "120 FPS"]
+            : (h == 1080 && (w == 1920 || w == 1440))
+                ? ["15 FPS", "24 FPS", "30 FPS", "60 FPS"]
+                : ["15 FPS", "24 FPS", "30 FPS"];
+    }
+
+    function default_fps_index(values: [string]) -> int {
+        return values.length > 3 ? 3 : 2;
+    }
+
+    function current_height_px() -> int {
+        return root.selected-height >= 0 && root.selected-height < root.height-options.length
+            ? root.parsed_px(root.height-options[root.selected-height], 1080)
+            : 1080;
+    }
+
+    function current_width_px() -> int {
+        return root.selected-width >= 0 && root.selected-width < root.width-options.length
+            ? root.parsed_px(root.width-options[root.selected-width], 1920)
+            : 1920;
+    }
+
+    function rebuild_for_height(index: int) {
+        root.selected-height = index;
+        let h = root.parsed_px(root.height-options[index], 1080);
+        root.width-options = root.widths_for_height(h);
+        root.selected-width = 0;
+        let w = root.parsed_px(root.width-options[0], 1920);
+        root.fps-options = root.fps_for_size(w, h);
+        root.selected-fps = root.default_fps_index(root.fps-options);
+    }
+
+    function rebuild_for_width(index: int) {
+        root.selected-width = index;
+        let w = root.parsed_px(root.width-options[index], 1920);
+        let h = root.parsed_px(root.height-options[root.selected-height], 1080);
+        root.fps-options = root.fps_for_size(w, h);
+        root.selected-fps = root.default_fps_index(root.fps-options);
+    }
+
+    init => {
+        root.rebuild_for_height(root.selected-height);
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000aa;
+    }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => {
+            root.open-menu = -1;
+            root.closed();
+        }
+    }
+
+    // Outer window: geometry centerline x180..1100, y130..595.079, r20,
+    // stroke 2 centered, so outer bounds x179..1101, y129..596.079.
+    container := Rectangle {
+        x: (parent.width - 922px) / 2;
+        y: (parent.height - 467.0795px) / 2;
+        width: 922px;
+        height: 467.0795px;
+        border-radius: 21px;
+        background: #0f0f11;
+        border-width: 2px;
+        border-color: #ffffff;
+        clip: true;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.open-menu = -1; }
+        }
+        TouchArea {
+            x: 11.587px; y: 11.843px;
+            width: 179.641px; height: 44.529px;
+            clicked => { root.open-menu = -1; root.closed(); }
+        }
+
+        // ---- Inactive tab plates (the active one is covered by the blob) ----
+        Rectangle {
+            x: 11.587px; y: 11.843px; width: 179.641px; height: 44.529px;
+            border-radius: 10px; background: #030614;
+        }
+        Rectangle {
+            x: 11.587px; y: 11.843px; width: 47.636px; height: 44.529px;
+            border-top-left-radius: 10px; border-bottom-left-radius: 10px;
+            background: #031334;
+        }
+        Path {
+            x: 25.260px; y: 22.072px;
+            width: 17.675px; height: 25.643px;
+            viewbox-width: 17.675; viewbox-height: 25.643;
+            commands: "M 17.675 0 L 0 12.710 L 15.817 25.643";
+            fill: transparent;
+            stroke: #c0f1ff;
+            stroke-width: 3px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        Text {
+            x: 75px; y: 11.843px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "Back";
+            color: #bef0ff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+
+        Rectangle {
+            x: 11.587px; y: 68.324px; width: 179.641px; height: 44.529px;
+            border-radius: 10px; background: #0a0a0b;
+            TouchArea { clicked => { root.open-menu = -1; root.active-tab = 0; } }
+        }
+        Rectangle {
+            x: 11.587px; y: 124.806px; width: 179.641px; height: 44.529px;
+            border-radius: 10px; background: #0a0a0b;
+            TouchArea { clicked => { root.open-menu = -1; root.active-tab = 1; } }
+        }
+        Rectangle {
+            x: 11.587px; y: 181.287px; width: 179.641px; height: 44.529px;
+            border-radius: 10px; background: #0a0a0b;
+            TouchArea { clicked => { root.open-menu = -1; root.active-tab = 2; } }
+        }
+        Rectangle {
+            x: 11.587px; y: 237.768px; width: 179.641px; height: 44.529px;
+            border-radius: 10px; background: #0a0a0b;
+            TouchArea { clicked => { root.open-menu = -1; root.active-tab = 3; } }
+        }
+
+        // ---- One connected blob: content pane + active tab (no seam, no divider) ----
+        Path {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            viewbox-width: 922; viewbox-height: 467.0795;
+            fill: #000000;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            anti-alias: true;
+
+            // Pane top-left after corner, clockwise around the top/right/bottom.
+            MoveTo { x: 220.151; y: 11.843; }
+            LineTo { x: 899.564; y: 11.843; }
+            ArcTo { radius-x: 11; radius-y: 11; sweep: true; x: 910.564; y: 22.843; }
+            LineTo { x: 910.564; y: 440.741; }
+            ArcTo { radius-x: 11; radius-y: 11; sweep: true; x: 899.564; y: 451.741; }
+            LineTo { x: 220.151; y: 451.741; }
+            ArcTo { radius-x: 11; radius-y: 11; sweep: true; x: 209.151; y: 440.741; }
+
+            // Pane left edge up to the active tab's lower curved shoulder.
+            LineTo { x: 209.151; y: root.tab-y + 52.529; }
+            ArcTo { radius-x: 8; radius-y: 8; sweep: false; x: 201.151; y: root.tab-y + 44.529; }
+            LineTo { x: 26.587; y: root.tab-y + 44.529; }
+            ArcTo { radius-x: 15; radius-y: 15; sweep: true; x: 11.587; y: root.tab-y + 29.529; }
+            LineTo { x: 11.587; y: root.tab-y + 15; }
+            ArcTo { radius-x: 15; radius-y: 15; sweep: true; x: 26.587; y: root.tab-y; }
+            LineTo { x: 201.151; y: root.tab-y; }
+            ArcTo { radius-x: 8; radius-y: 8; sweep: false; x: 209.151; y: root.tab-y - 8; }
+
+            // Pane left edge back to the starting corner.
+            LineTo { x: 209.151; y: 22.843; }
+            ArcTo { radius-x: 11; radius-y: 11; sweep: true; x: 220.151; y: 11.843; }
+            Close {}
+        }
+
+        // ---- Fixed sidebar labels: one label per row, never overlapping ----
+        Text {
+            x: 25.260px; y: 68.324px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "Camera";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+        Text {
+            x: 25.260px; y: 124.806px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "Audio";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+        Text {
+            x: 25.260px; y: 181.287px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "Connect";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+        Text {
+            x: 31.797px; y: 237.768px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "Quality";
+            color: #ffffff;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+
+        Text {
+            x: 25.260px; y: 411px;
+            height: 44.529px;
+            vertical-alignment: center;
+            text: "v" + root.version;
+            color: #d2d4de;
+            font-family: "Orbitron";
+            font-size: 22px;
+            font-weight: 400;
+        }
+
+        // ---- Quality page (default, matches Vadadee 1:1) ----
+        // Labels & separators first; dropdowns last so their overlays paint on top.
+        if root.active-tab == 3: Rectangle {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+
+            Text {
+                x: 226.591px; y: 24.302px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "Resolution";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+            Text {
+                x: 685.054px; y: 24.302px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "x";
+                color: #f2f3f9;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+            Rectangle {
+                x: 226.591px; y: 88.189px;
+                width: 675.495px; height: 1px;
+                background: #5a5d66;
+            }
+            Text {
+                x: 223.260px; y: 98.476px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "Frame Rate";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+            Rectangle {
+                x: 228.762px; y: 165.359px;
+                width: 675.495px; height: 1px;
+                background: #5a5d66;
+            }
+            Text {
+                x: 226.591px; y: 174.476px;
+                height: 54.161px;
+                vertical-alignment: center;
+                text: "Quality";
+                color: #ffffff;
+                font-family: "Orbitron";
+                font-size: 22px;
+                font-weight: 400;
+            }
+
+            MenuDropdown {
+                x: 492.436px; y: 24.302px;
+                width: 174.807px; height: 54.161px;
+                text-x: 15.024px;
+                menu-id: 1;
+                open-menu <=> root.open-menu;
+                model: root.width-options;
+                current-index <=> root.selected-width;
+                changed(index) => { root.rebuild_for_width(index); root.width-changed(index); }
+            }
+            MenuDropdown {
+                x: 719.798px; y: 25.456px;
+                width: 174.807px; height: 54.161px;
+                text-x: 15.024px;
+                menu-id: 2;
+                open-menu <=> root.open-menu;
+                model: root.height-options;
+                current-index <=> root.selected-height;
+                changed(index) => { root.rebuild_for_height(index); root.height-changed(index); }
+            }
+            MenuDropdown {
+                x: 696.005px; y: 98.476px;
+                width: 198.273px; height: 54.161px;
+                menu-id: 3;
+                open-menu <=> root.open-menu;
+                model: root.fps-options;
+                current-index <=> root.selected-fps;
+                changed(index) => { root.fps-changed(index); }
+            }
+            MenuDropdown {
+                x: 696.005px; y: 174.476px;
+                width: 198.273px; height: 54.161px;
+                menu-id: 4;
+                open-menu <=> root.open-menu;
+                model: root.quality-options;
+                current-index <=> root.selected-quality;
+                changed(index) => { root.quality-changed(index); }
+            }
+        }
+
+        if root.active-tab == 0: Rectangle {
+            x: 209.151px; y: 0px;
+            width: 703.413px; height: parent.height;
+            CameraPage {
+                active: true;
+                camera-names: root.camera-names;
+                camera-facings: root.camera-facings;
+                has-wide: root.has-wide;
+                selected-camera <=> root.selected-camera;
+                open-menu <=> root.open-menu;
+                vcam-name: root.vcam-name;
+                vcam-format-options: root.vcam-format-options;
+                selected-vcam-format <=> root.selected-vcam-format;
+                has-front-camera: root.has-front-camera;
+                light-mode <=> root.light-mode;
+                light-strip-width <=> root.light-strip-width;
+                light-strip-count <=> root.light-strip-count;
+                light-interval-sec <=> root.light-interval-sec;
+                camera-changed(index) => { root.camera-changed(index); }
+                vcam-format-changed(index) => { root.vcam-format-changed(index); }
+                light-mode-changed(mode) => { root.light-mode-changed(mode); }
+                strip-width-changed(v) => { root.strip-width-changed(v); }
+                strip-count-changed(v) => { root.strip-count-changed(v); }
+                interval-changed(v) => { root.interval-changed(v); }
+            }
+        }
+
+        Rectangle {
+            x: 209.151px; y: 0px;
+            width: 703.413px; height: parent.height;
+            visible: root.active-tab == 1;
+            AudioPage { active: true; }
+        }
+
+        Rectangle {
+            x: 209.151px; y: 0px;
+            width: 703.413px; height: parent.height;
+            visible: root.active-tab == 2;
+            ConnectPage { }
+        }
+
+        // Click-away catches outside clicks; overlays above it catch row clicks.
+        if root.open-menu != -1: TouchArea {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            clicked => { root.open-menu = -1; }
+        }
+
+        DropdownOverlay {
+            x: 492.436px; y: 82.463px;
+            width: 174.807px; height: min(root.width-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 1;
+            open-menu <=> root.open-menu;
+            model: root.width-options;
+            current-index <=> root.selected-width;
+            changed(index) => { root.rebuild_for_width(index); root.width-changed(index); }
+        }
+        DropdownOverlay {
+            x: 719.798px; y: 83.617px;
+            width: 174.807px; height: min(root.height-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 2;
+            open-menu <=> root.open-menu;
+            model: root.height-options;
+            current-index <=> root.selected-height;
+            changed(index) => { root.rebuild_for_height(index); root.height-changed(index); }
+        }
+        DropdownOverlay {
+            x: 696.005px; y: 156.637px;
+            width: 198.273px; height: min(root.fps-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 3;
+            open-menu <=> root.open-menu;
+            model: root.fps-options;
+            current-index <=> root.selected-fps;
+            changed(index) => { root.fps-changed(index); }
+        }
+        DropdownOverlay {
+            x: 409.151px; y: 288px;
+            width: 116px; height: min(root.vcam-format-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 5;
+            open-up: true;
+            open-menu <=> root.open-menu;
+            model: root.vcam-format-options;
+            current-index <=> root.selected-vcam-format;
+            changed(index) => { root.vcam-format-changed(index); }
+        }
+        DropdownOverlay {
+            x: 696.005px; y: 232.637px;
+            width: 198.273px; height: min(root.quality-options.length * 44px + 12px, parent.height - self.y - 12px);
+            menu-id: 4;
+            open-menu <=> root.open-menu;
+            model: root.quality-options;
+            current-index <=> root.selected-quality;
+            changed(index) => { root.quality-changed(index); }
+        }
+    }
+}

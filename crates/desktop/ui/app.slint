@@ -1,4 +1,5 @@
 import { Button, ComboBox, LineEdit, ScrollView, Slider, Switch } from "std-widgets.slint";
+import { SettingsWindow } from "settings_window.slint";
 
 export struct DeviceItem {
     name: string,
@@ -807,7 +808,28 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.settings-visible: Rectangle {
+    if root.settings-visible: SettingsWindow {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        version: root.version;
+        quality-options: root.quality-options;
+        selected-quality <=> root.selected-quality;
+        vcam-name: root.vcam-name;
+        selected-vcam-format <=> root.selected-vcam-format;
+        camera-names: root.camera-names;
+        selected-camera <=> root.selected-camera;
+        closed => { root.settings-closed(); }
+        height-changed(index) => { root.settings-changed(); }
+        width-changed(index) => { root.settings-changed(); }
+        fps-changed(index) => { root.settings-changed(); }
+        quality-changed(index) => { root.settings-changed(); }
+        camera-changed(index) => { root.camera-changed(index); }
+        vcam-format-changed(index) => { root.vcam-format-changed(index); }
+    }
+
+    if false: Rectangle {
         width: parent.width;
         height: parent.height;
         background: #000000aa;
