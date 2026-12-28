@@ -453,16 +453,29 @@ export component AudioPage inherits Rectangle {
     in-out property <bool> mic-menu-open: false;
     property <float> mic-menu-progress: root.mic-menu-open ? 1.0 : 0.0;
     animate mic-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    property <float> mic-menu-top: 460.0 - root.scroll-pos;
+    property <float> mic-menu-top: 504.0 - root.scroll-pos;
     property <float> mic-menu-clamped-top: min(root.fx-viewport-bottom - 160.0, max(13.0, root.mic-menu-top));
+    property <[string]> source-options: ["System default", "Phone mic", "Bluetooth headset", "USB / wired headset"];
+    in-out property <int> selected-source: 0;
+    in-out property <bool> source-menu-open: false;
+    property <float> source-menu-progress: root.source-menu-open ? 1.0 : 0.0;
+    animate source-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> source-menu-top: 128.0 - root.scroll-pos;
+    property <float> source-menu-clamped-top: min(root.fx-viewport-bottom - 170.0, max(13.0, root.source-menu-top));
+    property <float> vis-phase: 0.0;
+    Timer {
+        interval: 55ms;
+        running: root.active;
+        triggered => { root.vis-phase = Math.mod(root.vis-phase + 6.0, 360.0); }
+    }
     in-out property <bool> anc-captured: false;
     in-out property <[bool]> effect-active: [false, false, false, false, false, false, false, false, false, false, false, false];
     property <[string]> effect-options: ["Echo", "Delay", "Slapback", "Reverb", "Chorus", "Autotune", "Pitch Correction", "Vocoder", "Distortion", "Compressor", "De-esser", "Limiter"];
     in-out property <bool> add-menu-open: false;
     property <float> add-menu-progress: root.add-menu-open ? 1.0 : 0.0;
     animate add-menu-progress { duration: 420ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    property <float> fx-header-top: 534.0 - root.scroll-pos;
-    property <float> fx-header-bottom: 580.0 - root.scroll-pos;
+    property <float> fx-header-top: 578.0 - root.scroll-pos;
+    property <float> fx-header-bottom: 624.0 - root.scroll-pos;
     property <float> fx-viewport-bottom: 13.0 + viewport.height / 1px;
     property <float> fx-space-above: max(0.0, root.fx-header-top - 8.0 - 13.0);
     property <float> fx-space-below: max(0.0, root.fx-viewport-bottom - (root.fx-header-bottom + 8.0));
@@ -763,7 +776,7 @@ export component AudioPage inherits Rectangle {
 
             // ---- Input from phone ----
             Rectangle {
-                height: 60px;
+                height: 106px;
                 border-radius: 12px;
                 border-width: 1px;
                 border-color: #5a5d66;
@@ -812,6 +825,43 @@ export component AudioPage inherits Rectangle {
                     font-family: "Orbitron";
                     font-size: 10px;
                     vertical-alignment: center;
+                }
+                Text {
+                    x: 50px; y: 58px;
+                    height: 34px;
+                    text: "Microphone source";
+                    color: #8b93a7;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    x: parent.width - 16px - self.width; y: 58px;
+                    width: 252px; height: 34px;
+                    border-radius: 10px;
+                    border-width: 2px;
+                    border-color: #ffffff;
+                    background: source-pill-touch.has-hover ? #1c1c20 : #141416;
+
+                    Text {
+                        x: 12px; y: 0px;
+                        height: parent.height;
+                        text: root.source-options[root.selected-source];
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: parent.width - 34px; y: 0px;
+                        width: 34px; height: parent.height;
+                        background: #ffffff;
+                        border-top-right-radius: 8px;
+                        border-bottom-right-radius: 8px;
+                    }
+                    source-pill-touch := TouchArea {
+                        clicked => { root.source-menu-open = !root.source-menu-open; }
+                    }
                 }
             }
 
@@ -1018,6 +1068,20 @@ export component AudioPage inherits Rectangle {
                         LineTo { x: 541; y: 119; }
                         Close {}
                     }
+                    // Live audio spectrum visualizer bars behind the response curve.
+                    for i in 44: Rectangle {
+                        x: 38px + i * 11.25px;
+                        y: 204px - self.height;
+                        width: 4px;
+                        height: 6px
+                            + abs(sin((i * 23.0 + root.vis-phase * 3.0) * 1deg)) * 62px
+                            + abs(sin((i * 11.0 + root.vis-phase * 5.0) * 1deg)) * 18px;
+                        border-radius: 2px;
+                        background: #8c9dff.with-alpha(
+                            0.12 + 0.20 * abs(sin((i * 23.0 + root.vis-phase * 3.0) * 1deg))
+                        );
+                    }
+
                     // continuous sampled white response curve
                     Path {
                         x: 0px; y: 0px;
@@ -1780,7 +1844,66 @@ export component AudioPage inherits Rectangle {
         }
     }
 
-    // Floating ADVANCE reference-microphone dropdown.
+    if root.source-menu-open: TouchArea {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        clicked => { root.source-menu-open = false; }
+    }
+
+    // Mobile microphone source selector (system default, built-in, BT, USB/wired).
+    if root.source-menu-progress > 0.001: Rectangle {
+        x: viewport.width - 288px;
+        y: root.source-menu-clamped-top * 1px;
+        width: 252px;
+        height: root.source-menu-progress * 168px;
+        opacity: root.source-menu-progress;
+        clip: true;
+
+        Rectangle {
+            width: 252px;
+            height: 168px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            TouchArea {
+                width: parent.width; height: parent.height;
+            }
+
+            VerticalLayout {
+                x: 2px; y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                padding: 2px;
+                spacing: 0px;
+
+                for item[i] in root.source-options: Rectangle {
+                    height: 40px;
+                    border-radius: 8px;
+                    background: i == root.selected-source ? #303033 : source-row-touch.has-hover ? #1c1c20 : transparent;
+
+                    source-row-touch := TouchArea {
+                        clicked => {
+                            root.selected-source = i;
+                            root.source-menu-open = false;
+                        }
+                    }
+                    Text {
+                        x: 12px; y: 0px;
+                        height: parent.height;
+                        text: item;
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
     if root.anc-adv-progress > 0.01 && root.mic-menu-progress > 0.001: Rectangle {
         x: viewport.width - 274px;
         y: root.mic-menu-clamped-top * 1px;
