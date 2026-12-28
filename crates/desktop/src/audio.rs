@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use shuttercast_codec::{AudioDecoder, AudioFrame, OPUS_CHANNELS, OPUS_SAMPLE_RATE};
+use shuttercast_core::dsp::Biquad;
 use shuttercast_core::receiver::AudioReceiver;
 
 /// Prebuffer cushion before releasing decoded audio to the sink (3 x 20 ms).
@@ -24,6 +25,100 @@ pub const SPECTRUM_BANDS: usize = 48;
 const SPECTRUM_FFT_SIZE: usize = 1024;
 const SPECTRUM_MIN_HZ: f64 = 50.0;
 const SPECTRUM_MAX_HZ: f64 = 16_000.0;
+/// Maximum number of graph-equalizer nodes mirrored from the UI.
+pub const EQ_MAX_NODES: usize = 7;
+
+/// One graph-equalizer node in UI coordinates (x: 36..541 log-frequency,
+/// y: 34..204 dB scale, spread: 0..100).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EqNodeUi {
+    pub x: f32,
+    pub y: f32,
+    pub spread: f32,
+    pub shelf: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EqualizerConfig {
+    pub nodes: Vec<EqNodeUi>,
+}
+
+pub type EqualizerHandle = Arc<Mutex<EqualizerConfig>>;
+
+fn eq_x_to_hz(x: f32) -> f32 {
+    let t = ((x - 36.0) / 505.0).clamp(0.0, 1.0);
+    20.0 * 1000.0_f32.powf(t)
+}
+
+fn eq_y_to_gain_db(y: f32) -> f32 {
+    ((119.0 - y) / 4.25).clamp(-20.0, 20.0)
+}
+
+fn eq_spread_to_q(spread: f32) -> f32 {
+    let radius = 18.0 + spread.clamp(0.0, 100.0) * 2.4;
+    let octaves = 0.744 * radius * (1000.0_f32.log2() / 505.0);
+    let two_pow = 2.0_f32.powf(octaves);
+    let q = two_pow.sqrt() / (two_pow - 1.0).max(1e-4);
+    q.clamp(0.3, 12.0)
+}
+
+fn build_eq_band(node: EqNodeUi) -> Option<Biquad> {
+    let freq = eq_x_to_hz(node.x);
+    let gain_db = eq_y_to_gain_db(node.y);
+    if gain_db.abs() < 0.01 {
+        return None;
+    }
+    if node.shelf {
+        let slope = (0.65 + node.spread.clamp(0.0, 100.0) / 100.0 * 1.1).clamp(0.2, 2.0);
+        Some(if node.x < 300.0 {
+            Biquad::low_shelf_with_slope(freq, gain_db, slope)
+        } else {
+            Biquad::high_shelf_with_slope(freq, gain_db, slope)
+        })
+    } else {
+        Some(Biquad::peaking(freq, eq_spread_to_q(node.spread), gain_db))
+    }
+}
+
+struct GraphEqualizer {
+    applied: Vec<EqNodeUi>,
+    bands: Vec<Biquad>,
+}
+
+impl GraphEqualizer {
+    fn new() -> Self {
+        Self {
+            applied: Vec::new(),
+            bands: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, config: &EqualizerConfig) {
+        if self.applied == config.nodes {
+            return;
+        }
+        self.applied = config.nodes.clone();
+        self.bands = self
+            .applied
+            .iter()
+            .take(EQ_MAX_NODES)
+            .copied()
+            .filter_map(build_eq_band)
+            .collect();
+    }
+
+    fn process(&mut self, frames: &mut [f32]) {
+        for band in &mut self.bands {
+            band.process(frames);
+        }
+    }
+
+    fn reset(&mut self) {
+        for band in &mut self.bands {
+            band.reset();
+        }
+    }
+}
 
 /// Latest normalized spectrum snapshot (0..1 per band) shared with the UI.
 #[derive(Clone)]
@@ -560,6 +655,7 @@ fn open_device_sink() -> Result<(Box<dyn AudioSink>, String), String> {
 pub struct AudioInput {
     pub audio: AudioReceiver,
     pub sink: Box<dyn AudioSink>,
+    pub equalizer: Option<EqualizerHandle>,
 }
 
 pub struct AudioHandle {
@@ -609,6 +705,7 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShare
     let AudioInput {
         mut audio,
         mut sink,
+        equalizer,
     } = input;
     let mut decoder = match AudioDecoder::new() {
         Ok(decoder) => decoder,
@@ -635,6 +732,7 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShare
     };
     let mut queue = PcmQueue::default();
     let mut analyzer = SpectrumAnalyzer::new();
+    let mut eq_processor = GraphEqualizer::new();
     let mut last_pts90: Option<u64> = None;
     let mut last_log = Instant::now();
     runtime.block_on(async {
@@ -645,6 +743,7 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShare
                     tracing::warn!(%err, "cannot reset the audio decoder after a discontinuity");
                 }
                 queue.reset();
+                eq_processor.reset();
                 last_pts90 = None;
                 stats.lock().unwrap().break_continuity();
             }
@@ -662,6 +761,8 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShare
                         &stats,
                         &mut analyzer,
                         &spectrum,
+                        equalizer.as_ref(),
+                        &mut eq_processor,
                     );
                     stats.lock().unwrap().record_timing(pts_us, samples);
                 }
@@ -687,6 +788,8 @@ fn run(input: AudioInput, stats: Arc<Mutex<AudioStats>>, spectrum: SpectrumShare
                     &stats,
                     &mut analyzer,
                     &spectrum,
+                    equalizer.as_ref(),
+                    &mut eq_processor,
                 );
             }
             Err(err) => {
@@ -714,13 +817,20 @@ fn play_frames(
     stats: &Arc<Mutex<AudioStats>>,
     analyzer: &mut SpectrumAnalyzer,
     spectrum: &SpectrumShared,
+    equalizer: Option<&EqualizerHandle>,
+    eq_processor: &mut GraphEqualizer,
 ) -> usize {
+    if let Some(handle) = equalizer {
+        let config = handle.lock().unwrap().clone();
+        eq_processor.update(&config);
+    }
     let mut decoded_samples = 0usize;
     for frame in frames {
-        let samples = frame.into_samples();
+        let mut samples = frame.into_samples();
         if samples.is_empty() {
             continue;
         }
+        eq_processor.process(&mut samples);
         analyzer.push_frame(&samples);
         spectrum.publish(&analyzer.levels);
         let len = samples.len();
@@ -1068,6 +1178,63 @@ mod tests {
             analyzer.push_frame(&vec![0.0; 960]);
         }
         assert!(analyzer.levels.iter().all(|level| *level == 0.0));
+    }
+
+    #[test]
+    fn graph_equalizer_maps_ui_geometry_and_changes_real_pcm() {
+        assert!((eq_x_to_hz(36.0) - 20.0).abs() < 0.01);
+        assert!((eq_x_to_hz(541.0) - 20_000.0).abs() < 1.0);
+        assert!((eq_x_to_hz(322.0) - 1_000.0).abs() < 20.0);
+        assert!((eq_y_to_gain_db(119.0)).abs() < 0.01);
+        assert!((eq_y_to_gain_db(68.0) - 12.0).abs() < 0.01);
+        assert!(eq_spread_to_q(35.0) > 0.3);
+
+        let tone = || {
+            (0..4_800)
+                .map(|i| {
+                    let phase =
+                        2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / OPUS_SAMPLE_RATE as f32;
+                    0.1 * phase.sin()
+                })
+                .collect::<Vec<_>>()
+        };
+        let rms = |samples: &[f32]| {
+            (samples[2_000..].iter().map(|v| v * v).sum::<f32>()
+                / (samples.len() - 2_000) as f32)
+                .sqrt()
+        };
+        let dry = tone();
+        let mut processor = GraphEqualizer::new();
+        processor.update(&EqualizerConfig {
+            nodes: vec![EqNodeUi {
+                x: 322.0,
+                y: 68.0,
+                spread: 35.0,
+                shelf: false,
+            }],
+        });
+        let mut boosted = dry.clone();
+        processor.process(&mut boosted);
+        assert!(
+            rms(&boosted) > rms(&dry) * 2.0,
+            "a +12 dB peaking node must boost 1 kHz PCM"
+        );
+
+        let mut cut_processor = GraphEqualizer::new();
+        cut_processor.update(&EqualizerConfig {
+            nodes: vec![EqNodeUi {
+                x: 322.0,
+                y: 170.0,
+                spread: 35.0,
+                shelf: false,
+            }],
+        });
+        let mut cut = dry.clone();
+        cut_processor.process(&mut cut);
+        assert!(
+            rms(&cut) < rms(&dry) * 0.5,
+            "a -12 dB peaking node must cut 1 kHz PCM"
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ use shuttercast_core::receiver::{
 use shuttercast_core::session::{
     AudioCodec, CameraInfo, Facing, QualityProfile, Transport, VideoCodec, VideoTarget,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
 
 use crate::audio::{self, AudioHandle};
 use crate::config::{BITRATES, Config, Store};
@@ -339,92 +339,56 @@ pub struct App {
     last_zoom: Mutex<Instant>,
     camera_index: std::sync::atomic::AtomicUsize,
     audio_inputs: Mutex<AudioInputs>,
-    visualizer: Mutex<VisualizerState>,
+    equalizer: audio::EqualizerHandle,
 }
 
-struct VisualizerState {
-    phase: f32,
-    last_tick: Instant,
-}
-
-impl Default for VisualizerState {
-    fn default() -> Self {
-        Self {
-            phase: 0.0,
-            last_tick: Instant::now(),
-        }
-    }
-}
-
-fn sample_ribbon_band(bands: &[f32], u: f32, shift: f32) -> f32 {
+fn sample_spectrum_band(bands: &[f32], u: f32) -> f32 {
     let n = bands.len();
     if n == 0 {
         return 0.0;
     }
-    let mut pos = u * (n - 1) as f32 + shift;
-    if pos < 0.0 {
-        pos = -pos;
+    let pos = u.clamp(0.0, 1.0) * (n - 1) as f32;
+    let center = pos.floor() as isize;
+    let lo = (center - 5).max(0) as usize;
+    let hi = ((center + 6).min(n as isize - 1)) as usize;
+    let mut sum = 0.0f32;
+    let mut weights = 0.0f32;
+    for (index, value) in bands.iter().enumerate().take(hi + 1).skip(lo) {
+        let dist = index as f32 - pos;
+        let weight = (-(dist * dist) / (2.0 * 2.2 * 2.2)).exp();
+        sum += value * weight;
+        weights += weight;
     }
-    let max = (n - 1) as f32;
-    if pos > max {
-        pos = 2.0 * max - pos;
+    if weights > 0.0 {
+        (sum / weights).clamp(0.0, 1.0)
+    } else {
+        0.0
     }
-    pos = pos.clamp(0.0, max);
-    let i = pos.floor() as usize;
-    let f = pos - i as f32;
-    let smooth = |idx: usize| {
-        let left = bands[idx.saturating_sub(1)];
-        let center = bands[idx.min(n - 1)];
-        let right = bands[(idx + 1).min(n - 1)];
-        0.25 * left + 0.5 * center + 0.25 * right
-    };
-    let a = smooth(i);
-    let b = smooth((i + 1).min(n - 1));
-    (a * (1.0 - f) + b * f).clamp(0.0, 1.0)
 }
 
-fn build_ribbon_path(bands: &[f32], phase: f32, layer: usize) -> String {
-    let (offset, speed, shift, gain, thickness_gain) = match layer {
-        0 => (0.0f32, 0.42f32, 0.0f32, 1.0f32, 1.0f32),
-        1 => (0.33, -0.30, 7.0, 0.9, 0.9),
-        _ => (0.67, 0.56, -5.0, 0.76, 0.78),
-    };
-    let energy = if bands.is_empty() {
-        0.0
-    } else {
-        (bands.iter().map(|v| v * v).sum::<f32>() / bands.len() as f32).sqrt()
-    };
-    const POINTS: usize = 33;
-    const X0: f32 = 36.0;
-    const X1: f32 = 541.0;
-    const MID: f32 = 119.0;
+/// Smooth filled spectrum region (white top curve + green area fill) matching
+/// the real live microphone bands.
+fn visualizer_area_path(bands: &[f32]) -> String {
+    const POINTS: usize = 37;
+    const X0: f32 = 0.0;
+    const X1: f32 = 647.413;
+    const BOTTOM: f32 = 228.0;
+    const QUIET_Y: f32 = 208.0;
     let mut xs = [0.0f32; POINTS];
-    let mut tops = [0.0f32; POINTS];
-    let mut bottoms = [0.0f32; POINTS];
-    let tau = std::f32::consts::TAU;
+    let mut ys = [0.0f32; POINTS];
     for j in 0..POINTS {
         let u = j as f32 / (POINTS - 1) as f32;
-        let level = sample_ribbon_band(bands, u, shift);
-        let o1 = (tau * (u * 1.85 + phase * speed + offset)).sin();
-        let o2 = (tau * (u * 3.7 - phase * speed * 0.63 + offset * 1.7)).sin();
-        let oscillator = 0.66 * o1 + 0.34 * o2;
-        let amp = (8.0 + level * 52.0 + energy * 24.0) * gain;
-        let center = MID - oscillator * amp * 0.72 - (level - 0.42) * 32.0 * gain;
-        let thickness = (6.0 + level * 30.0 + energy * 12.0) * thickness_gain;
-        let edge = (tau * (u * 3.6 + phase * 0.5 + offset)).sin();
-        let top = (center - thickness * (0.55 + 0.16 * edge)).clamp(12.0, 216.0);
-        let bottom = (center + thickness * (0.55 - 0.16 * edge)).clamp(16.0, 218.0);
+        let level = sample_spectrum_band(bands, u);
         xs[j] = X0 + (X1 - X0) * u;
-        tops[j] = top;
-        bottoms[j] = bottom;
+        ys[j] = (QUIET_Y - 176.0 * level.powf(0.72)).clamp(26.0, QUIET_Y);
     }
-    let mut path = String::with_capacity(POINTS * 96);
-    let _ = write!(path, "M {:.1} {:.1}", xs[0], tops[0]);
+    let mut path = String::with_capacity(POINTS * 80);
+    let _ = write!(path, "M {:.1} {:.1}", xs[0], ys[0]);
     for i in 0..POINTS - 1 {
-        let p0 = tops[i.saturating_sub(1)];
-        let p1 = tops[i];
-        let p2 = tops[i + 1];
-        let p3 = tops[(i + 2).min(POINTS - 1)];
+        let p0 = ys[i.saturating_sub(1)];
+        let p1 = ys[i];
+        let p2 = ys[i + 1];
+        let p3 = ys[(i + 2).min(POINTS - 1)];
         let c1 = p1 + (p2 - p0) / 6.0;
         let c2 = p2 - (p3 - p1) / 6.0;
         let dx = xs[i + 1] - xs[i];
@@ -439,36 +403,8 @@ fn build_ribbon_path(bands: &[f32], phase: f32, layer: usize) -> String {
             p2
         );
     }
-    let _ = write!(path, " L {:.1} {:.1}", xs[POINTS - 1], bottoms[POINTS - 1]);
-    for i in (1..POINTS).rev() {
-        let p0 = bottoms[(i + 1).min(POINTS - 1)];
-        let p1 = bottoms[i];
-        let p2 = bottoms[i - 1];
-        let p3 = bottoms[i.saturating_sub(2)];
-        let c1 = p1 + (p2 - p0) / 6.0;
-        let c2 = p2 - (p3 - p1) / 6.0;
-        let dx = xs[i] - xs[i - 1];
-        let _ = write!(
-            path,
-            " C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
-            xs[i] - dx / 3.0,
-            c1,
-            xs[i - 1] + dx / 3.0,
-            c2,
-            xs[i - 1],
-            p2
-        );
-    }
-    path.push_str(" Z");
+    let _ = write!(path, " L {:.1} {:.1} L {:.1} {:.1} Z", X1, BOTTOM, X0, BOTTOM);
     path
-}
-
-fn visualizer_ribbons(bands: &[f32], phase: f32) -> (String, String, String) {
-    (
-        build_ribbon_path(bands, phase, 0),
-        build_ribbon_path(bands, phase, 1),
-        build_ribbon_path(bands, phase, 2),
-    )
 }
 
 fn format_details(stats: &ReceiverStats, hardware_decode: bool, gpu_active: bool) -> String {
@@ -634,13 +570,11 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
             inputs: Vec::new(),
             selected: String::new(),
         }),
-        visualizer: Mutex::new(VisualizerState::default()),
+        equalizer: Arc::new(Mutex::new(audio::EqualizerConfig::default())),
     });
 
-    let (idle_a, idle_b, idle_c) = visualizer_ribbons(&vec![0.0; audio::SPECTRUM_BANDS], 0.0);
-    ui.set_visualizer_ribbon_a(idle_a.into());
-    ui.set_visualizer_ribbon_b(idle_b.into());
-    ui.set_visualizer_ribbon_c(idle_c.into());
+    let idle_area = visualizer_area_path(&vec![0.0; audio::SPECTRUM_BANDS]);
+    ui.set_visualizer_area(idle_area.into());
 
     gpu_preview::install_preview_notifier(
         &ui,
@@ -824,6 +758,10 @@ pub fn run(options: &Options, config: &Config) -> Result<()> {
     ui.on_audio_spectrum_tick({
         let app = app.clone();
         move || app.audio_spectrum_tick()
+    });
+    ui.on_equalizer_changed({
+        let app = app.clone();
+        move || app.equalizer_changed()
     });
     ui.on_settings_requested({
         let app = app.clone();
@@ -1331,7 +1269,11 @@ impl App {
                 let (sink, label) =
                     audio::open_configured_sink(&config.audio_monitor, &config.audio_file);
                 tracing::info!(sink = %label, "audio output");
-                audio::spawn(audio::AudioInput { audio, sink })
+                audio::spawn(audio::AudioInput {
+                    audio,
+                    sink,
+                    equalizer: Some(self.equalizer.clone()),
+                })
             })
         } else {
             None
@@ -1534,7 +1476,7 @@ impl App {
             selected: String::new(),
         };
         let audio_input_options = audio_input_options(&[]);
-        let (idle_a, idle_b, idle_c) = visualizer_ribbons(&vec![0.0; audio::SPECTRUM_BANDS], 0.0);
+        let idle_area = visualizer_area_path(&vec![0.0; audio::SPECTRUM_BANDS]);
         self.set(move |ui| {
             ui.set_streaming(false);
             ui.set_fullscreen(false);
@@ -1551,9 +1493,7 @@ impl App {
             ui.set_back_sensor_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
             ui.set_front_sensor_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
             ui.set_has_front_camera(false);
-            ui.set_visualizer_ribbon_a(idle_a.into());
-            ui.set_visualizer_ribbon_b(idle_b.into());
-            ui.set_visualizer_ribbon_c(idle_c.into());
+            ui.set_visualizer_area(idle_area.into());
         });
         self.refresh_paired();
     }
@@ -1857,6 +1797,28 @@ impl App {
         }
     }
 
+    fn equalizer_changed(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let count = ui.get_eq_count().clamp(0, audio::EQ_MAX_NODES as i32) as usize;
+        let xs: Vec<f32> = ui.get_eq_x().iter().collect();
+        let ys: Vec<f32> = ui.get_eq_y().iter().collect();
+        let spreads: Vec<f32> = ui.get_eq_spread().iter().collect();
+        let clips: Vec<bool> = ui.get_eq_clip().iter().collect();
+        let nodes = (0..count)
+            .filter_map(|index| {
+                Some(audio::EqNodeUi {
+                    x: *xs.get(index)?,
+                    y: *ys.get(index)?,
+                    spread: spreads.get(index).copied().unwrap_or(35.0),
+                    shelf: clips.get(index).copied().unwrap_or(false),
+                })
+            })
+            .collect();
+        *self.equalizer.lock().unwrap() = audio::EqualizerConfig { nodes };
+    }
+
     fn audio_spectrum_tick(&self) {
         let bands = {
             let session = self.session.lock().unwrap();
@@ -1866,27 +1828,9 @@ impl App {
                 .map(AudioHandle::spectrum)
                 .unwrap_or_else(|| vec![0.0; audio::SPECTRUM_BANDS])
         };
-        let energy = if bands.is_empty() {
-            0.0
-        } else {
-            (bands.iter().map(|v| v * v).sum::<f32>() / bands.len() as f32).sqrt()
-        };
-        let phase = {
-            let mut visualizer = self.visualizer.lock().unwrap();
-            let now = Instant::now();
-            let dt = now
-                .saturating_duration_since(visualizer.last_tick)
-                .as_secs_f32()
-                .min(0.1);
-            visualizer.last_tick = now;
-            visualizer.phase = (visualizer.phase + dt * (0.08 + energy * 1.5)) % 1.0;
-            visualizer.phase
-        };
-        let (a, b, c) = visualizer_ribbons(&bands, phase);
+        let area = visualizer_area_path(&bands);
         self.set(move |ui| {
-            ui.set_visualizer_ribbon_a(a.into());
-            ui.set_visualizer_ribbon_b(b.into());
-            ui.set_visualizer_ribbon_c(c.into());
+            ui.set_visualizer_area(area.into());
         });
     }
 
@@ -2135,7 +2079,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visualizer_ribbons_are_continuous_regions_driven_by_spectrum() {
+    fn visualizer_area_is_a_closed_region_driven_by_spectrum() {
         let silence = [0.0f32; audio::SPECTRUM_BANDS];
         let mut tone = [0.0f32; audio::SPECTRUM_BANDS];
         for (index, level) in tone.iter_mut().enumerate() {
@@ -2143,18 +2087,19 @@ mod tests {
             let mid = 0.7 * (-((index as f32 - 22.0) / 6.0).powi(2)).exp();
             *level = (0.15 + 0.75 * low + 0.4 * mid).min(1.0);
         }
-        let (quiet_a, _, _) = visualizer_ribbons(&silence, 0.0);
-        let (tone_a, tone_b, tone_c) = visualizer_ribbons(&tone, 0.23);
-        let (moved_a, _, _) = visualizer_ribbons(&tone, 0.47);
-        for path in [&quiet_a, &tone_a, &tone_b, &tone_c] {
+        let quiet = visualizer_area_path(&silence);
+        let live = visualizer_area_path(&tone);
+        for path in [&quiet, &live] {
             assert!(path.starts_with("M "));
             assert!(path.ends_with(" Z"));
-            assert!(path.matches(" C ").count() >= 60);
+            assert!(path.matches(" C ").count() >= 30);
         }
-        assert_ne!(quiet_a, tone_a, "real spectrum must reshape the ribbons");
-        assert_ne!(tone_a, moved_a, "phase must animate the ribbons");
-        assert_ne!(tone_a, tone_b);
-        assert_ne!(tone_b, tone_c);
+        assert_ne!(quiet, live, "real spectrum must reshape the filled area");
+        assert!(quiet.starts_with("M 0.0 208.0"));
+        assert!(
+            !live.starts_with("M 0.0 208.0"),
+            "loud bands should lift the curve above the quiet baseline"
+        );
     }
 
     #[test]

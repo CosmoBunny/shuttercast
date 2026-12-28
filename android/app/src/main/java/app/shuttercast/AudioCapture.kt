@@ -47,10 +47,11 @@ class AudioCapture(private val context: Context) {
         private const val STOP_JOIN_TIMEOUT_MS = 500L
 
         private val AUDIO_SOURCES = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.UNPROCESSED,
-            MediaRecorder.AudioSource.CAMCORDER,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.CAMCORDER,
         )
 
         /** True when this device exposes an Opus encoder supporting 48 kHz mono. */
@@ -156,6 +157,8 @@ class AudioCapture(private val context: Context) {
     /** Select a source from AudioInputCatalog; "" restores system default/auto. */
     fun setPreferredInput(inputId: String) {
         val normalized = inputId.trim()
+        val previous = preferredInputId
+        if (previous == normalized) return
         preferredInputId = normalized
         val device = if (normalized.isEmpty()) {
             null
@@ -168,14 +171,13 @@ class AudioCapture(private val context: Context) {
         }
         synchronized(controlLock) {
             val record = synchronized(this) { session?.record }
-            if (record != null) {
+            if (record != null && (device != null || previous.isNotEmpty())) {
                 applyPreferredDevice(record, device)
             }
         }
     }
 
     private fun captureLoop(current: Session, bitrateKbps: Int) {
-        var localRecord: AudioRecord? = null
         var localCodec: MediaCodec? = null
         val pcm = ByteArray(PCM_BYTES_PER_FRAME)
         val pcmSamples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -194,81 +196,121 @@ class AudioCapture(private val context: Context) {
                 report("audio_codec_unavailable", "Cannot create the Opus encoder", error)
                 return
             }
-            localRecord = createRecord() ?: run {
-                report(
-                    "audio_record_failed",
-                    "Cannot initialize the microphone at 48 kHz mono PCM16",
-                )
-                return
-            }
-            current.record = localRecord
             current.codec = localCodec
             if (!current.active) return
             localCodec.start()
             if (!current.active) return
-            localRecord.startRecording()
-            if (!current.active) return
-            if (localRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                report("audio_record_failed", "The microphone did not start recording")
-                return
-            }
-            if (!current.active) return
-            val routed = runCatching { localRecord.routedDevice }.getOrNull()
-            Native.reportAudioCaptureState(true)
-            Log.i(
-                TAG,
-                "AudioCapture: started 48 kHz mono PCM16 -> Opus ${bitrateKbps}kbps " +
-                    "codec=${localCodec.name} routed=${routed?.id}/${routed?.productName}",
-            )
-            while (current.active) {
-                var filled = 0
-                while (filled < PCM_BYTES_PER_FRAME) {
+
+            var sourceStart = 0
+            var lastReadError: Int? = null
+            var captureState = false
+            while (current.active && sourceStart < AUDIO_SOURCES.size) {
+                val created = createRecord(sourceStart)
+                if (created == null) break
+                var localRecord = created.first
+                val sourceIndex = created.second
+                val source = AUDIO_SOURCES[sourceIndex]
+                sourceStart = sourceIndex + 1
+                current.record = localRecord
+                var retryNextSource = false
+                try {
                     if (!current.active) break
-                    val read = localRecord.read(
-                        pcm,
-                        filled,
-                        PCM_BYTES_PER_FRAME - filled,
-                        AudioRecord.READ_BLOCKING,
-                    )
-                    if (read <= 0) {
-                        if (!current.active) break
-                        if (read < 0) {
-                            report(
-                                "audio_record_failed",
-                                "Microphone read failed (AudioRecord error $read)",
-                            )
-                            return
+                    localRecord.startRecording()
+                    if (!current.active) break
+                    if (localRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        Log.w(
+                            TAG,
+                            "AudioCapture: AudioRecord did not start for source=$source; trying next source",
+                        )
+                        retryNextSource = true
+                    } else {
+                        val routed = runCatching { localRecord.routedDevice }.getOrNull()
+                        if (!captureState) {
+                            Native.reportAudioCaptureState(true)
+                            captureState = true
                         }
-                        continue
+                        Log.i(
+                            TAG,
+                            "AudioCapture: started 48 kHz mono PCM16 -> Opus ${bitrateKbps}kbps " +
+                                "codec=${localCodec.name} source=$source " +
+                                "routed=${routed?.id}/${routed?.productName}",
+                        )
+                        while (current.active) {
+                            var filled = 0
+                            while (filled < PCM_BYTES_PER_FRAME) {
+                                if (!current.active) break
+                                val read = localRecord.read(
+                                    pcm,
+                                    filled,
+                                    PCM_BYTES_PER_FRAME - filled,
+                                    AudioRecord.READ_BLOCKING,
+                                )
+                                if (read <= 0) {
+                                    if (!current.active) break
+                                    if (read < 0) {
+                                        lastReadError = read
+                                        Log.w(
+                                            TAG,
+                                            "AudioCapture: microphone read failed error=$read " +
+                                                "source=$source; trying next source",
+                                        )
+                                        retryNextSource = true
+                                    }
+                                    break
+                                }
+                                filled += read
+                            }
+                            if (!current.active) break
+                            if (retryNextSource) break
+                            if (filled < PCM_BYTES_PER_FRAME) continue
+
+                            val timestampUs = System.nanoTime() / 1000
+                            val currentGain = gain
+                            if (currentGain != 1.0f) {
+                                applyGain(pcmSamples, currentGain)
+                            }
+                            val inputIndex = localCodec.dequeueInputBuffer(INPUT_TIMEOUT_US)
+                            if (inputIndex >= 0) {
+                                val input = localCodec.getInputBuffer(inputIndex)
+                                if (input != null) {
+                                    input.clear()
+                                    input.put(pcm, 0, PCM_BYTES_PER_FRAME)
+                                    localCodec.queueInputBuffer(
+                                        inputIndex,
+                                        0,
+                                        PCM_BYTES_PER_FRAME,
+                                        timestampUs,
+                                        0,
+                                    )
+                                }
+                            } else {
+                                Log.w(TAG, "AudioCapture: no input buffer available, dropping one frame")
+                            }
+                            if (!drainEncoder(localCodec, info)) {
+                                retryNextSource = false
+                                return
+                            }
+                        }
                     }
-                    filled += read
+                } finally {
+                    runCatching { localRecord.stop() }
+                    runCatching { localRecord.release() }
+                    current.record = null
                 }
                 if (!current.active) break
-                if (filled < PCM_BYTES_PER_FRAME) continue
-
-                val timestampUs = System.nanoTime() / 1000
-                val currentGain = gain
-                if (currentGain != 1.0f) {
-                    applyGain(pcmSamples, currentGain)
+                if (!retryNextSource) break
+            }
+            if (current.active) {
+                when {
+                    lastReadError != null -> report(
+                        "audio_record_failed",
+                        "Microphone read failed (AudioRecord error $lastReadError)",
+                    )
+                    !captureState -> report(
+                        "audio_record_failed",
+                        "Cannot initialize the microphone at 48 kHz mono PCM16",
+                    )
                 }
-                val inputIndex = localCodec.dequeueInputBuffer(INPUT_TIMEOUT_US)
-                if (inputIndex >= 0) {
-                    val input = localCodec.getInputBuffer(inputIndex)
-                    if (input != null) {
-                        input.clear()
-                        input.put(pcm, 0, PCM_BYTES_PER_FRAME)
-                        localCodec.queueInputBuffer(
-                            inputIndex,
-                            0,
-                            PCM_BYTES_PER_FRAME,
-                            timestampUs,
-                            0,
-                        )
-                    }
-                } else {
-                    Log.w(TAG, "AudioCapture: no input buffer available, dropping one frame")
-                }
-                if (!drainEncoder(localCodec, info)) return
             }
         } catch (error: SecurityException) {
             report("audio_permission_denied", "The RECORD_AUDIO permission is missing", error)
@@ -277,12 +319,10 @@ class AudioCapture(private val context: Context) {
                 report("audio_capture_failed", "Audio capture failed", error)
             }
         } finally {
-            runCatching { localRecord?.stop() }
-            runCatching { localRecord?.release() }
-            runCatching { localCodec?.stop() }
-            runCatching { localCodec?.release() }
             current.record = null
             current.codec = null
+            runCatching { localCodec?.stop() }
+            runCatching { localCodec?.release() }
             current.thread?.quitSafely()
             val owned = synchronized(this@AudioCapture) {
                 if (session === current) {
@@ -316,7 +356,7 @@ class AudioCapture(private val context: Context) {
         return encoder
     }
 
-    private fun createRecord(): AudioRecord? {
+    private fun createRecord(startIndex: Int): Pair<AudioRecord, Int>? {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -327,7 +367,20 @@ class AudioCapture(private val context: Context) {
             return null
         }
         val bufferSize = maxOf(minBuffer, PCM_BYTES_PER_FRAME * 4)
-        for (source in AUDIO_SOURCES) {
+        val preferred = preferredInputId
+            .takeIf { it.isNotEmpty() }
+            ?.let { id ->
+                AudioInputCatalog.resolve(context, id).also { resolved ->
+                    if (resolved == null) {
+                        Log.w(
+                            TAG,
+                            "AudioCapture: preferred input $id is unavailable; using default",
+                        )
+                    }
+                }
+            }
+        for (index in startIndex until AUDIO_SOURCES.size) {
+            val source = AUDIO_SOURCES[index]
             var candidate: AudioRecord? = null
             try {
                 val format = AudioFormat.Builder()
@@ -341,25 +394,15 @@ class AudioCapture(private val context: Context) {
                     .setBufferSizeInBytes(bufferSize)
                     .build()
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                    val preferred = preferredInputId
-                        .takeIf { it.isNotEmpty() }
-                        ?.let { id ->
-                            AudioInputCatalog.resolve(context, id).also { resolved ->
-                                if (resolved == null) {
-                                    Log.w(
-                                        TAG,
-                                        "AudioCapture: preferred input $id is unavailable; using default",
-                                    )
-                                }
-                            }
-                        }
-                    applyPreferredDevice(candidate, preferred)
+                    if (preferred != null) {
+                        applyPreferredDevice(candidate, preferred)
+                    }
                     Log.i(
                         TAG,
                         "AudioCapture: AudioRecord source=$source buffer=$bufferSize " +
                             "preferred=${preferred?.id}/${preferred?.productName}",
                     )
-                    return candidate
+                    return candidate to index
                 }
                 runCatching { candidate.release() }
             } catch (error: Exception) {

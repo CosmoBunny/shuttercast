@@ -450,10 +450,9 @@ export component AudioPage inherits Rectangle {
     animate anc-adv-alpha { duration: 360ms; easing: ease-out; }
     in property <[string]> input-options: ["System default (auto)"];
     in-out property <int> selected-input: 0;
-    in property <string> ribbon-a: "";
-    in property <string> ribbon-b: "";
-    in property <string> ribbon-c: "";
+    in property <string> visualizer-area: "";
     callback input-changed(int);
+    callback equalizer-changed();
     in-out property <bool> mic-menu-open: false;
     property <float> mic-menu-progress: root.mic-menu-open ? 1.0 : 0.0;
     animate mic-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
@@ -532,6 +531,7 @@ export component AudioPage inherits Rectangle {
         }
         root.eq-count -= 1;
         root.selected = -1;
+        root.equalizer-changed();
     }
 
     function set_selected_gain(g: float) {
@@ -539,6 +539,7 @@ export component AudioPage inherits Rectangle {
         if (idx >= 0 && idx < root.eq-count) {
             let clamped = min(20.0, max(-20.0, g));
             root.eq-y[idx] = 119.0 - clamped * 4.25;
+            root.equalizer-changed();
         }
     }
 
@@ -546,6 +547,7 @@ export component AudioPage inherits Rectangle {
         let idx = root.selected;
         if (idx >= 0 && idx < root.eq-count) {
             root.eq-spread[idx] = min(100.0, max(0.0, s));
+            root.equalizer-changed();
         }
     }
 
@@ -689,6 +691,7 @@ export component AudioPage inherits Rectangle {
         root.eq-clip[idx] = clip;
         root.eq-spread[idx] = 35.0;
         root.eq-count += 1;
+        root.equalizer-changed();
         return idx;
     }
 
@@ -700,6 +703,7 @@ export component AudioPage inherits Rectangle {
         let upper = index < root.eq-count - 1 ? root.eq-x[index + 1] - 8.0 : 535;
         root.eq-x[index] = min(upper, max(lower, px));
         root.eq-y[index] = py;
+        root.equalizer-changed();
     }
 
     function node_color(i: int) -> color {
@@ -898,6 +902,17 @@ export component AudioPage inherits Rectangle {
                 background: #0e0f12;
                 clip: true;
 
+                    // Live spectrum region: a single smooth filled area with no outline.
+                    Path {
+                        x: 0px; y: 0px;
+                        width: parent.width; height: 228px;
+                        viewbox-width: 647.413; viewbox-height: 228;
+                        fit: fill;
+                        commands: root.visualizer-area;
+                        fill: @linear-gradient(180deg, #2f6b59cc 0%, #163b3277 55%, #091b1900 100%);
+                        stroke: transparent;
+                    }
+
                     Rectangle { x: 65.6px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
                     Rectangle { x: 86.7px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
                     Rectangle { x: 116.3px; y: 24px; width: 1px; height: 190px; background: #1c2027; }
@@ -960,7 +975,7 @@ export component AudioPage inherits Rectangle {
                     Text { x: 545px; y: 156.5px; width: 22px; text: "-10"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
                     Text { x: 545px; y: 199.0px; width: 22px; text: "-20"; color: #9aa0a8; font-family: "Monospace"; font-size: 7px; horizontal-alignment: right; }
 
-                    // sampled flat/equalizer response fill (green above 0 dB, red below)
+                    // sampled equalizer response fill (green above 0 dB, red below)
                     Path {
                         x: 0px; y: 0px;
                         width: parent.width; height: 228px;
@@ -1073,39 +1088,7 @@ export component AudioPage inherits Rectangle {
                         LineTo { x: 541; y: 119; }
                         Close {}
                     }
-                    // Continuous region audio visualizer driven by decoded phone PCM.
-                    Path {
-                        x: 0px; y: 0px;
-                        width: parent.width; height: 228px;
-                        viewbox-width: 647.413; viewbox-height: 228;
-                        fit: fill;
-                        commands: root.ribbon-a;
-                        fill: @linear-gradient(180deg, #18dbff00 0%, #1b9cff88 42%, #194cff30 100%);
-                        stroke: #7df3ffdd;
-                        stroke-width: 1.1px;
-                    }
-                    Path {
-                        x: 0px; y: 0px;
-                        width: parent.width; height: 228px;
-                        viewbox-width: 647.413; viewbox-height: 228;
-                        fit: fill;
-                        commands: root.ribbon-b;
-                        fill: @linear-gradient(180deg, #ff45e000 0%, #c634ff88 48%, #5a16ff30 100%);
-                        stroke: #ff7cf2dd;
-                        stroke-width: 1.1px;
-                    }
-                    Path {
-                        x: 0px; y: 0px;
-                        width: parent.width; height: 228px;
-                        viewbox-width: 647.413; viewbox-height: 228;
-                        fit: fill;
-                        commands: root.ribbon-c;
-                        fill: @linear-gradient(180deg, #9b7bff00 0%, #6f7dff70 44%, #ff4ad430 100%);
-                        stroke: #cfbfffcc;
-                        stroke-width: 0.9px;
-                    }
-
-                    // continuous sampled white response curve
+                    // continuous sampled white equalizer response curve (always visible)
                     Path {
                         x: 0px; y: 0px;
                         width: parent.width; height: 228px;

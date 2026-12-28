@@ -356,7 +356,11 @@ async fn stream_headless(
             let (sink, label) =
                 audio::open_configured_sink(&config.audio_monitor, &config.audio_file);
             tracing::info!(sink = %label, "audio output");
-            audio::spawn(audio::AudioInput { audio, sink })
+            audio::spawn(audio::AudioInput {
+                audio,
+                sink,
+                equalizer: None,
+            })
         })
     } else {
         None

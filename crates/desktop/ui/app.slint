@@ -510,9 +510,12 @@ export component AppWindow inherits Window {
     in-out property <string> audio-file: "";
     in-out property <[string]> audio-input-options: ["System default (auto)"];
     in-out property <int> selected-audio-input: 0;
-    in-out property <string> visualizer-ribbon-a: "";
-    in-out property <string> visualizer-ribbon-b: "";
-    in-out property <string> visualizer-ribbon-c: "";
+    in-out property <string> visualizer-area: "";
+    in-out property <[float]> eq-x: [120, 220, 330, 440, 470, 0, 0];
+    in-out property <[float]> eq-y: [80, 90, 100, 110, 120, 0, 0];
+    in-out property <[bool]> eq-clip: [false, false, false, false, false, false, false];
+    in-out property <[float]> eq-spread: [35, 35, 35, 35, 35, 35, 35];
+    in-out property <int> eq-count: 0;
     in-out property <string> connected-id: "";
     in-out property <string> connected-address: "";
     in-out property <string> connecting-target: "";
@@ -576,6 +579,7 @@ export component AppWindow inherits Window {
     callback audio-mute-changed(bool);
     callback audio-input-changed(int);
     callback audio-spectrum-tick();
+    callback equalizer-changed();
     callback copy-diagnostics();
     callback about-requested();
     callback about-closed();
@@ -1263,9 +1267,12 @@ export component AppWindow inherits Window {
         audio-file <=> root.audio-file;
         audio-input-options: root.audio-input-options;
         selected-audio-input <=> root.selected-audio-input;
-        visualizer-ribbon-a: root.visualizer-ribbon-a;
-        visualizer-ribbon-b: root.visualizer-ribbon-b;
-        visualizer-ribbon-c: root.visualizer-ribbon-c;
+        visualizer-area: root.visualizer-area;
+        eq-x <=> root.eq-x;
+        eq-y <=> root.eq-y;
+        eq-clip <=> root.eq-clip;
+        eq-spread <=> root.eq-spread;
+        eq-count <=> root.eq-count;
         vcam-name: root.vcam-name;
         selected-vcam-format <=> root.selected-vcam-format;
         camera-names: root.camera-names;
@@ -1312,6 +1319,7 @@ export component AppWindow inherits Window {
         fps-changed(index) => { root.fps-changed(index); }
         audio-mute-changed(muted) => { root.audio-mute-changed(muted); }
         audio-input-changed(index) => { root.audio-input-changed(index); }
+        equalizer-changed() => { root.equalizer-changed(); }
         camera-changed(index) => { root.camera-changed(index); }
         vcam-format-changed(index) => { root.vcam-format-changed(index); }
         torch-requested(on) => { root.torch-changed(on); }

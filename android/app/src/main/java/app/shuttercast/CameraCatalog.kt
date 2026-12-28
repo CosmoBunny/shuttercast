@@ -19,6 +19,7 @@ object CameraCatalog {
         val focalLengthMm: Float,
         val minFocusDiopters: Float,
         val depthOnly: Boolean,
+        val monochrome: Boolean = false,
     )
 
     data class Discovered(
@@ -64,24 +65,27 @@ object CameraCatalog {
 
     private fun classifyKind(probe: Probe, main: Probe): String {
         if (probe.depthOnly) return "depth"
+        if (probe.monochrome) return "monochrome"
         val fov = fovDegrees(probe)
         val mainFov = fovDegrees(main)
+        val hasFov = fov > 0f && mainFov > 0f
         val focal = probe.focalLengthMm
         val mainFocal = main.focalLengthMm
+        val hasFocal = focal > 0f && mainFocal > 0f
 
-        if ((fov > 0f && mainFov > 0f && fov >= mainFov * 1.15f) ||
-            (focal > 0f && mainFocal > 0f && focal <= mainFocal * 0.86f)
+        if ((hasFov && fov >= mainFov * 1.15f) ||
+            (!hasFov && hasFocal && focal <= mainFocal * 0.86f)
         ) {
             return "ultra_wide"
         }
-        if ((fov > 0f && mainFov > 0f && fov <= mainFov * 0.84f) ||
-            (focal > 0f && mainFocal > 0f && focal >= mainFocal * 1.25f)
+        if ((hasFov && fov <= mainFov * 0.84f) ||
+            (!hasFov && hasFocal && focal >= mainFocal * 1.25f)
         ) {
             return "telephoto"
         }
         val area = pixelArea(probe)
         val mainArea = pixelArea(main)
-        val narrowEnoughForMacro = fov <= 0f || mainFov <= 0f || fov >= mainFov * 0.82f
+        val narrowEnoughForMacro = !hasFov || fov >= mainFov * 0.82f
         if (probe.minFocusDiopters >= 8f && narrowEnoughForMacro) {
             return "macro"
         }
@@ -112,6 +116,7 @@ object CameraCatalog {
             "ultra_wide" -> "Ultra-wide"
             "telephoto" -> "Telephoto"
             "macro" -> "Macro"
+            "monochrome" -> "Mono"
             "depth" -> "Depth"
             else -> "Auxiliary"
         }
@@ -126,7 +131,8 @@ object CameraCatalog {
         "ultra_wide" -> 1
         "telephoto" -> 2
         "macro" -> 3
-        "auxiliary" -> 4
-        else -> 5
+        "monochrome" -> 4
+        "auxiliary" -> 5
+        else -> 6
     }
 }
