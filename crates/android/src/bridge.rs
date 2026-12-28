@@ -106,11 +106,12 @@ pub fn start_camera(
     bitrate_kbps: u32,
     camera_id: &str,
     quality: QualityProfile,
+    audio_bitrate_kbps: u32,
 ) {
     log_to_logcat(
         tracing::Level::INFO,
         &format!(
-            "bridge::start_camera entry: {width}x{height}@{fps} {bitrate_kbps}kbps camera={camera_id:?} quality={}",
+            "bridge::start_camera entry: {width}x{height}@{fps} {bitrate_kbps}kbps camera={camera_id:?} quality={} audio={audio_bitrate_kbps}kbps",
             quality.as_str()
         ),
     );
@@ -131,7 +132,7 @@ pub fn start_camera(
         let result = env.call_static_method(
             commands_class()?,
             jni::jni_str!("startCamera"),
-            jni::jni_sig!("(IIIILjava/lang/String;Ljava/lang/String;)V"),
+            jni::jni_sig!("(IIIILjava/lang/String;Ljava/lang/String;I)V"),
             &[
                 JValue::Int(width as i32),
                 JValue::Int(height as i32),
@@ -139,6 +140,7 @@ pub fn start_camera(
                 JValue::Int(bitrate_kbps as i32),
                 JValue::Object(&JObject::from(id)),
                 JValue::Object(&JObject::from(quality)),
+                JValue::Int(audio_bitrate_kbps as i32),
             ],
         );
         clear_exception(env);
@@ -281,6 +283,42 @@ pub fn set_rotation(degrees: u16) {
     }
 }
 
+pub fn set_audio_mute(muted: bool) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            commands_class()?,
+            jni::jni_str!("setAudioMute"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(muted)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the audio mute state");
+    }
+}
+
+pub fn set_audio_gain(gain: f32) {
+    let Some(vm) = JVM.get() else {
+        return;
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<()> {
+        env.call_static_method(
+            commands_class()?,
+            jni::jni_str!("setAudioGain"),
+            jni::jni_sig!("(F)V"),
+            &[JValue::Float(gain)],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        tracing::warn!(%err, "cannot change the audio gain");
+    }
+}
+
 #[jni::jni_mangle("app.shuttercast.Native")]
 pub fn start<'local>(
     mut unowned: EnvUnowned<'local>,
@@ -389,6 +427,20 @@ pub fn set_camera_info<'local>(
 }
 
 #[jni::jni_mangle("app.shuttercast.Native")]
+pub fn set_audio_capability<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    supported: bool,
+) {
+    unowned
+        .with_env(|_env| -> JniResult<()> {
+            phone::set_audio_capability(supported);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
 pub fn set_codec_config<'local>(
     mut unowned: EnvUnowned<'local>,
     _class: JObject<'local>,
@@ -397,6 +449,25 @@ pub fn set_codec_config<'local>(
     unowned
         .with_env(|env| -> JniResult<()> {
             phone::set_codec_config(env.convert_byte_array(&data)?);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni::jni_mangle("app.shuttercast.Native")]
+pub fn push_audio<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JObject<'local>,
+    buffer: JByteBuffer<'local>,
+    size: jni::sys::jint,
+    _timestamp_us: jni::sys::jlong,
+    _flags: jni::sys::jint,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            if let Some(data) = direct_bytes(env, &buffer, size) {
+                phone::push_audio(data);
+            }
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();

@@ -166,6 +166,9 @@ export component AppWindow inherits Window {
     in-out property <[string]> camera-names: [];
     in-out property <int> selected-camera: 0;
     in-out property <bool> torch: false;
+    in-out property <bool> audio-active: false;
+    in-out property <bool> audio-muted: false;
+    in-out property <string> audio-stats: "";
     in-out property <[ClientItem]> computers: [];
     in-out property <bool> prompt-visible: false;
     in-out property <string> prompt-name: "";
@@ -178,6 +181,7 @@ export component AppWindow inherits Window {
     callback toggle-requested();
     callback camera-changed(int);
     callback torch-changed(bool);
+    callback audio-mute-changed(bool);
     callback forget-requested(string);
     callback prompt-accepted();
     callback prompt-rejected();
@@ -345,6 +349,11 @@ export component AppWindow inherits Window {
                     font-size: 13px;
                     color: #c9cfdb;
                 }
+                if root.audio-stats != "": Text {
+                    text: root.audio-stats;
+                    font-size: 13px;
+                    color: #8b93a7;
+                }
             }
         }
         if root.running || root.streaming: Rectangle {
@@ -405,6 +414,12 @@ export component AppWindow inherits Window {
                     text: root.torch ? "Turn the torch off" : "Turn the torch on";
                     clicked => {
                         root.torch-changed(!root.torch);
+                    }
+                }
+                if root.streaming && root.audio-active: Pill {
+                    text: root.audio-muted ? "Unmute microphone" : "Mute microphone";
+                    clicked => {
+                        root.audio-mute-changed(!root.audio-muted);
                     }
                 }
             }

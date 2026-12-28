@@ -33,7 +33,11 @@ class MainActivity : NativeActivity() {
         Log.i("Shuttercast", "MainActivity.onCreate entry")
         Commands.context = applicationContext
         requestPermissions(
-            arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS),
+            arrayOf(
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ),
             PERMISSION_REQUEST,
         )
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -45,6 +49,10 @@ class MainActivity : NativeActivity() {
         // advertises all device cameras (iQOO IDs 0, 1, 3).
         Log.i("Shuttercast", "MainActivity.onCreate calling Native.setCameraInfo/start")
         Native.setCameraInfo(cameraInfo())
+        val hasMic = packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+        val hasOpus = AudioCapture.hasOpusEncoder()
+        Log.i("Shuttercast", "audio capability: microphone=$hasMic opus=$hasOpus")
+        Native.setAudioCapability(hasMic && hasOpus)
         val address = localAddress()
         advertisedAddress = address.ifEmpty { null }
         Native.start(
@@ -119,9 +127,18 @@ class MainActivity : NativeActivity() {
         val cameraGranted = permissions.zip(grantResults.toTypedArray()).any { (permission, result) ->
             permission == Manifest.permission.CAMERA && result == PackageManager.PERMISSION_GRANTED
         }
+        val audioGranted = permissions.zip(grantResults.toTypedArray()).any { (permission, result) ->
+            permission == Manifest.permission.RECORD_AUDIO && result == PackageManager.PERMISSION_GRANTED
+        }
         Native.reportPermissionResult(requestCode, cameraGranted)
         if (cameraGranted) {
             Native.setCameraInfo(cameraInfo())
+        }
+        if (!audioGranted) {
+            Commands.reportError(
+                "audio_permission_denied",
+                "Microphone permission denied; grant RECORD_AUDIO to stream audio",
+            )
         }
     }
 

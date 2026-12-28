@@ -14,6 +14,16 @@ object Commands {
     @Volatile
     var context: Context? = null
 
+    // Staged audio controls: Native callbacks can arrive just before the
+    // foreground service has created CameraService/AudioCapture.
+    @Volatile
+    var audioMuted: Boolean = false
+        private set
+
+    @Volatile
+    var audioGain: Float = 1.0f
+        private set
+
     @JvmStatic
     fun reportError(code: String, message: String) {
         Log.e(TAG, "$code: $message")
@@ -28,8 +38,9 @@ object Commands {
         bitrateKbps: Int,
         cameraId: String,
         quality: String,
+        audioBitrateKbps: Int,
     ) {
-        Log.i(TAG, "Commands.startCamera entry: ${width}x${height}@$fps ${bitrateKbps}kbps camera=$cameraId quality=$quality")
+        Log.i(TAG, "Commands.startCamera entry: ${width}x${height}@$fps ${bitrateKbps}kbps camera=$cameraId quality=$quality audio=${audioBitrateKbps}kbps")
         val context = context ?: run {
             reportError("no_context", "Cannot start the camera service without an application context")
             return
@@ -47,6 +58,7 @@ object Commands {
             putExtra("bitrate", bitrateKbps)
             putExtra("camera", cameraId)
             putExtra("quality", quality)
+            putExtra("audioBitrate", audioBitrateKbps)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -117,5 +129,19 @@ object Commands {
     @JvmStatic
     fun setRotation(degrees: Int) {
         CameraService.instance?.setRotation(degrees)
+    }
+
+    @JvmStatic
+    fun setAudioMute(muted: Boolean) {
+        audioMuted = muted
+        CameraService.instance?.setAudioMute(muted)
+    }
+
+    @JvmStatic
+    fun setAudioGain(gain: Float) {
+        if (gain.isFinite() && gain >= 0f) {
+            audioGain = gain
+            CameraService.instance?.setAudioGain(gain)
+        }
     }
 }
