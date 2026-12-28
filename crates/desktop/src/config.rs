@@ -53,7 +53,8 @@ pub struct Config {
     /// Opus audio bitrate requested in kbps.
     #[serde(default = "default_audio_bitrate_kbps")]
     pub audio_bitrate_kbps: u32,
-    /// Decoded audio output: "null" (discard), "file" (WAV), or "device".
+    /// Decoded audio output: "null" (discard), "file" (WAV), "device"
+    /// (default output), or "virtual" (Linux virtual microphone).
     #[serde(default = "default_audio_monitor")]
     pub audio_monitor: String,
     /// WAV path used when `audio_monitor = "file"`.
@@ -523,6 +524,21 @@ mod tests {
         };
         let text = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn virtual_audio_monitor_round_trips_and_keeps_default_null() {
+        let config = Config {
+            audio: true,
+            audio_monitor: "virtual".into(),
+            ..Config::default()
+        };
+        let text = toml::to_string(&config).unwrap();
+        let loaded: Config = toml::from_str(&text).unwrap();
+        assert_eq!(loaded.audio_monitor, "virtual");
+        assert!(loaded.audio);
+        assert_eq!(Config::default().audio_monitor, "null");
+        assert!(!Config::default().audio);
     }
 
     #[test]

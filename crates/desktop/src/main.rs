@@ -6,6 +6,7 @@ mod config;
 mod gpu_preview;
 mod pipeline;
 mod usb;
+mod virtual_mic;
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -73,8 +74,8 @@ struct Options {
     /// Opus audio bitrate in kbps
     #[arg(long, value_name = "KBPS")]
     audio_bitrate: Option<u32>,
-    /// Audio output when enabled: null, file (WAV), or device
-    #[arg(long, value_parser = ["null", "file", "device"])]
+    /// Audio output when enabled: null, file (WAV), device, or virtual (Linux virtual microphone)
+    #[arg(long, value_parser = ["null", "file", "device", "virtual"])]
     audio_monitor: Option<String>,
     /// Write decoded 48 kHz mono PCM to this WAV file (selects --audio-monitor file)
     #[arg(long, value_name = "PATH")]
@@ -511,6 +512,20 @@ mod tests {
         );
         assert!(Options::try_parse_from(["shuttercast", "--audio", "maybe"]).is_err());
         assert!(Options::try_parse_from(["shuttercast", "--audio-monitor", "speaker"]).is_err());
+    }
+
+    #[test]
+    fn cli_accepts_virtual_audio_monitor() {
+        let options =
+            Options::try_parse_from(["shuttercast", "--audio", "on", "--audio-monitor", "virtual"])
+                .unwrap();
+        assert_eq!(options.audio.as_deref(), Some("on"));
+        assert_eq!(options.audio_monitor.as_deref(), Some("virtual"));
+        for monitor in ["null", "file", "device", "virtual"] {
+            let options =
+                Options::try_parse_from(["shuttercast", "--audio-monitor", monitor]).unwrap();
+            assert_eq!(options.audio_monitor.as_deref(), Some(monitor));
+        }
     }
 
     #[test]

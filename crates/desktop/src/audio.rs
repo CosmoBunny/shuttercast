@@ -288,7 +288,7 @@ fn write_wav_header(file: &mut File) -> std::io::Result<()> {
     file.write_all(&header)
 }
 
-fn sample_to_i16(sample: f32) -> i16 {
+pub(crate) fn sample_to_i16(sample: f32) -> i16 {
     let clamped = if sample.is_finite() {
         sample.clamp(-1.0, 1.0)
     } else {
@@ -369,6 +369,13 @@ pub fn open_sink(mode: &str, file: Option<&Path>) -> (Box<dyn AudioSink>, String
             Ok((sink, label)) => (sink, label),
             Err(err) => {
                 tracing::warn!(%err, "audio device monitor unavailable; using null");
+                (Box::new(NullSink::new()), format!("null ({err})"))
+            }
+        },
+        "virtual" => match crate::virtual_mic::open() {
+            Ok((sink, label)) => (sink, label),
+            Err(err) => {
+                tracing::warn!(%err, "audio virtual microphone unavailable; using null");
                 (Box::new(NullSink::new()), format!("null ({err})"))
             }
         },
