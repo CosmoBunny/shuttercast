@@ -57,6 +57,10 @@ pub struct Config {
     /// (default output), or "virtual" (Linux virtual microphone).
     #[serde(default = "default_audio_monitor")]
     pub audio_monitor: String,
+    /// True once the monitor output was explicitly chosen by CLI/UI, so the
+    /// local-dev Linux virtual-microphone default does not override it.
+    #[serde(default)]
+    pub audio_monitor_explicit: bool,
     /// WAV path used when `audio_monitor = "file"`.
     #[serde(default)]
     pub audio_file: String,
@@ -89,6 +93,7 @@ impl Default for Config {
             audio: false,
             audio_bitrate_kbps: default_audio_bitrate_kbps(),
             audio_monitor: default_audio_monitor(),
+            audio_monitor_explicit: false,
             audio_file: String::new(),
             mirror: false,
             auto_connect: true,

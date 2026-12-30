@@ -2501,6 +2501,8 @@ export component SettingsWindow inherits Rectangle {
                 height: parent.height;
                 input-options: root.audio-input-options;
                 selected-input <=> root.selected-audio-input;
+                output-options: root.audio-monitor-options;
+                selected-output <=> root.selected-audio-monitor;
                 visualizer-area: root.visualizer-area;
                 eq-x <=> root.eq-x;
                 eq-y <=> root.eq-y;
@@ -2508,6 +2510,7 @@ export component SettingsWindow inherits Rectangle {
                 eq-spread <=> root.eq-spread;
                 eq-count <=> root.eq-count;
                 input-changed(index) => { root.audio-input-changed(index); }
+                output-changed(index) => { root.settings-changed(); }
                 equalizer-changed() => { root.equalizer-changed(); }
             }
         }

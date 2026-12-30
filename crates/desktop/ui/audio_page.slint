@@ -450,13 +450,16 @@ export component AudioPage inherits Rectangle {
     animate anc-adv-alpha { duration: 360ms; easing: ease-out; }
     in property <[string]> input-options: ["System default (auto)"];
     in-out property <int> selected-input: 0;
+    in property <[string]> output-options: ["Null (discard)", "WAV file", "Virtual microphone"];
+    in-out property <int> selected-output: 0;
     in property <string> visualizer-area: "";
     callback input-changed(int);
+    callback output-changed(int);
     callback equalizer-changed();
     in-out property <bool> mic-menu-open: false;
     property <float> mic-menu-progress: root.mic-menu-open ? 1.0 : 0.0;
     animate mic-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    property <float> mic-menu-top: 504.0 - root.scroll-pos;
+    property <float> mic-menu-top: 548.0 - root.scroll-pos;
     property <float> mic-menu-clamped-top: min(root.fx-viewport-bottom - 160.0, max(13.0, root.mic-menu-top));
     in-out property <bool> source-menu-open: false;
     property <float> source-menu-progress: root.source-menu-open ? 1.0 : 0.0;
@@ -464,14 +467,20 @@ export component AudioPage inherits Rectangle {
     property <float> source-menu-height: min(320.0, max(44.0, root.input-options.length * 40.0 + 8.0));
     property <float> source-menu-top: 115.0 - root.scroll-pos;
     property <float> source-menu-clamped-top: min(root.fx-viewport-bottom - root.source-menu-height, max(13.0, root.source-menu-top));
+    in-out property <bool> output-menu-open: false;
+    property <float> output-menu-progress: root.output-menu-open ? 1.0 : 0.0;
+    animate output-menu-progress { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> output-menu-height: min(320.0, max(44.0, root.output-options.length * 40.0 + 8.0));
+    property <float> output-menu-top: 159.0 - root.scroll-pos;
+    property <float> output-menu-clamped-top: min(root.fx-viewport-bottom - root.output-menu-height, max(13.0, root.output-menu-top));
     in-out property <bool> anc-captured: false;
     in-out property <[bool]> effect-active: [false, false, false, false, false, false, false, false, false, false, false, false];
     property <[string]> effect-options: ["Echo", "Delay", "Slapback", "Reverb", "Chorus", "Autotune", "Pitch Correction", "Vocoder", "Distortion", "Compressor", "De-esser", "Limiter"];
     in-out property <bool> add-menu-open: false;
     property <float> add-menu-progress: root.add-menu-open ? 1.0 : 0.0;
     animate add-menu-progress { duration: 420ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    property <float> fx-header-top: 578.0 - root.scroll-pos;
-    property <float> fx-header-bottom: 624.0 - root.scroll-pos;
+    property <float> fx-header-top: 622.0 - root.scroll-pos;
+    property <float> fx-header-bottom: 668.0 - root.scroll-pos;
     property <float> fx-viewport-bottom: 13.0 + viewport.height / 1px;
     property <float> fx-space-above: max(0.0, root.fx-header-top - 8.0 - 13.0);
     property <float> fx-space-below: max(0.0, root.fx-viewport-bottom - (root.fx-header-bottom + 8.0));
@@ -777,7 +786,7 @@ export component AudioPage inherits Rectangle {
 
             // ---- Input from phone ----
             Rectangle {
-                height: 106px;
+                height: 150px;
                 border-radius: 12px;
                 border-width: 1px;
                 border-color: #5a5d66;
@@ -866,7 +875,54 @@ export component AudioPage inherits Rectangle {
                     source-pill-touch := TouchArea {
                         clicked => {
                             root.source-menu-open = !root.source-menu-open;
+                            root.output-menu-open = false;
                             if (root.source-menu-open) {
+                                root.mic-menu-open = false;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    x: 50px; y: 102px;
+                    height: 34px;
+                    text: "Audio output";
+                    color: #8b93a7;
+                    font-family: "Orbitron";
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    x: parent.width - 16px - self.width; y: 102px;
+                    width: 252px; height: 34px;
+                    border-radius: 10px;
+                    border-width: 2px;
+                    border-color: #ffffff;
+                    background: output-pill-touch.has-hover ? #1c1c20 : #141416;
+
+                    Text {
+                        x: 12px; y: 0px;
+                        width: parent.width - 46px;
+                        height: parent.height;
+                        text: root.selected-output >= 0 && root.selected-output < root.output-options.length
+                            ? root.output-options[root.selected-output] : "";
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: parent.width - 34px; y: 0px;
+                        width: 34px; height: parent.height;
+                        background: #ffffff;
+                        border-top-right-radius: 8px;
+                        border-bottom-right-radius: 8px;
+                    }
+                    output-pill-touch := TouchArea {
+                        clicked => {
+                            root.output-menu-open = !root.output-menu-open;
+                            root.source-menu-open = false;
+                            if (root.output-menu-open) {
                                 root.mic-menu-open = false;
                             }
                         }
@@ -1540,6 +1596,8 @@ export component AudioPage inherits Rectangle {
                             mic-pill-touch := TouchArea {
                                 clicked => {
                                     root.mic-menu-open = !root.mic-menu-open;
+                                    root.source-menu-open = false;
+                                    root.output-menu-open = false;
                                     if (root.mic-menu-open) {
                                         root.source-menu-open = false;
                                     }
@@ -1863,6 +1921,11 @@ export component AudioPage inherits Rectangle {
         width: parent.width; height: parent.height;
         clicked => { root.source-menu-open = false; }
     }
+    if root.output-menu-open: TouchArea {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
+        clicked => { root.output-menu-open = false; }
+    }
 
     // Mobile microphone source selector backed by the phone's AudioManager list.
     if root.source-menu-progress > 0.001: Rectangle {
@@ -1899,6 +1962,59 @@ export component AudioPage inherits Rectangle {
                             root.selected-input = i;
                             root.source-menu-open = false;
                             root.input-changed(i);
+                        }
+                    }
+                    Text {
+                        x: 12px; y: 0px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        text: item;
+                        color: #f2f3f9;
+                        font-family: "Orbitron";
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    // Local audio output selector (Null / WAV / Virtual microphone / device).
+    if root.output-menu-progress > 0.001: Rectangle {
+        x: viewport.width - 288px;
+        y: root.output-menu-clamped-top * 1px;
+        width: 252px;
+        height: root.output-menu-progress * root.output-menu-height * 1px;
+        opacity: root.output-menu-progress;
+        clip: true;
+
+        Rectangle {
+            width: 252px;
+            height: root.output-menu-height * 1px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: #0f0f11;
+            clip: true;
+
+            VerticalLayout {
+                x: 2px; y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                padding: 2px;
+                spacing: 0px;
+
+                for item[i] in root.output-options: Rectangle {
+                    height: 40px;
+                    border-radius: 8px;
+                    background: i == root.selected-output ? #303033 : output-row-touch.has-hover ? #1c1c20 : transparent;
+
+                    output-row-touch := TouchArea {
+                        clicked => {
+                            root.selected-output = i;
+                            root.output-menu-open = false;
+                            root.output-changed(i);
                         }
                     }
                     Text {

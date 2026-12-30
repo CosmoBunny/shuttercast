@@ -146,12 +146,24 @@ fn main() -> Result<()> {
     }
     if let Some(monitor) = &options.audio_monitor {
         config.audio_monitor = monitor.clone();
+        config.audio_monitor_explicit = true;
     }
     if let Some(file) = &options.audio_file {
         config.audio_file = file.display().to_string();
+        config.audio_monitor_explicit = true;
         if options.audio_monitor.is_none() {
             config.audio_monitor = "file".into();
         }
+    }
+    // Local dev builds on Linux default to creating the PipeWire/PulseAudio
+    // virtual microphone so the device is immediately visible to other apps.
+    // Explicit CLI/UI choices still win, and open_sink falls back to null if
+    // the audio server is unavailable.
+    if cfg!(all(debug_assertions, target_os = "linux"))
+        && !config.audio_monitor_explicit
+        && config.audio_monitor == "null"
+    {
+        config.audio_monitor = "virtual".into();
     }
 
     if options.list_devices {

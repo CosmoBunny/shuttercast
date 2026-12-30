@@ -370,9 +370,9 @@ fn sample_spectrum_band(bands: &[f32], u: f32) -> f32 {
 /// the real live microphone bands.
 fn visualizer_area_path(bands: &[f32]) -> String {
     const POINTS: usize = 37;
-    const X0: f32 = 0.0;
-    const X1: f32 = 647.413;
-    const BOTTOM: f32 = 228.0;
+    const X0: f32 = 36.0;
+    const X1: f32 = 541.0;
+    const BOTTOM: f32 = 214.0;
     const QUIET_Y: f32 = 208.0;
     let mut xs = [0.0f32; POINTS];
     let mut ys = [0.0f32; POINTS];
@@ -1633,6 +1633,7 @@ impl App {
             .get(selected_audio_monitor)
             .map(|(mode, _)| (*mode).to_string())
             .unwrap_or_else(|| config.audio_monitor.clone());
+        let monitor_changed = config.audio_monitor != audio_monitor;
         let (width, height, fps) = (target.width, target.height, target.fps);
         let stream_changed = (
             config.width,
@@ -1660,6 +1661,9 @@ impl App {
         config.audio = audio_enabled;
         config.audio_bitrate_kbps = audio_bitrate;
         config.audio_monitor = audio_monitor;
+        if monitor_changed {
+            config.audio_monitor_explicit = true;
+        }
         config.audio_file = audio_file;
         let _ = self.store.save(&config);
         drop(config);
@@ -2095,9 +2099,9 @@ mod tests {
             assert!(path.matches(" C ").count() >= 30);
         }
         assert_ne!(quiet, live, "real spectrum must reshape the filled area");
-        assert!(quiet.starts_with("M 0.0 208.0"));
+        assert!(quiet.starts_with("M 36.0 208.0"));
         assert!(
-            !live.starts_with("M 0.0 208.0"),
+            !live.starts_with("M 36.0 208.0"),
             "loud bands should lift the curve above the quiet baseline"
         );
     }
